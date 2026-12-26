@@ -1,0 +1,11 @@
+# every file stays byte for byte as it is
+* -text
+*.dat binary
+*.png binary
+*.jpg binary
+*.glsl linguist-language=GLSL
+*.fsh linguist-language=GLSL
+*.vsh linguist-language=GLSL
+*.csh linguist-language=GLSL
+*.tcs linguist-language=GLSL
+*.tes linguist-language=GLSL

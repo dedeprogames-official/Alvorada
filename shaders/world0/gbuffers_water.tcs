@@ -1,0 +1,236 @@
+#version 400 compatibility
+#extension GL_ARB_shader_image_load_store : enable
+#define STAGE_TESS_CONTROL
+#define GB_WATER
+#define PROGRAM_GBUFFERS_WATER
+#define WORLD_OVERWORLD
+#include "/lib/settings.glsl"
+#include "/lib/mood.glsl"
+uniform ivec3 cameraPositionInt;
+uniform vec3 cameraPositionFract;
+vec3 eyePlace() { return vec3(((cameraPositionInt + 8192) & 16383) - 8192) + cameraPositionFract; }
+uniform float frameTimeCounter;
+uniform float rainStrength;
+uniform float thunderStrength;
+#define saturate(x) clamp(x, 0.0, 1.0)
+float maxOf(vec2 v) { return max(v.x, v.y); }
+float maxOf(vec3 v) { return max(v.x, max(v.y, v.z)); }
+float hash11(float p) {
+p = fract(p * 0.1031);
+p *= p + 33.33;
+p *= p + p;
+return fract(p);
+}
+#if defined VOXY || defined DISTANT_HORIZONS
+#define FAR_TERRAIN
+#endif
+#ifndef VOXY_PATCH
+uniform sampler2D noisetex;
+#endif
+float noise2(vec2 x) {
+vec2 i = floor(x);
+vec2 f = fract(x);
+f = f * f * (3.0 - 2.0 * f);
+#ifdef VOXY_PATCH
+ivec2 p = ivec2(i);
+return mix(mix(texelFetch(noisetex, p & 255, 0).r, texelFetch(noisetex, (p + ivec2(1, 0)) & 255, 0).r, f.x),
+mix(texelFetch(noisetex, (p + ivec2(0, 1)) & 255, 0).r, texelFetch(noisetex, (p + ivec2(1, 1)) & 255, 0).r, f.x), f.y);
+#else
+vec4 g = textureGather(noisetex, (i + 1.0) / 256.0, 0);
+return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
+#endif
+}
+#define MAT_WATER 1
+#ifndef VOXY_PATCH
+uniform float nearSea;
+#endif
+#ifndef LAKE_CALM_BIG
+#define LAKE_CALM_BIG 0.55
+#endif
+#ifndef LAKE_CALM_SMALL
+#define LAKE_CALM_SMALL 0.18
+#endif
+#ifndef NIGHT_CALM
+#define NIGHT_CALM 0.30
+#endif
+#ifndef LAKE_CALM_MICRO
+#define LAKE_CALM_MICRO 0.3
+#endif
+#if defined COLORED_LIGHT && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS
+#define VOXEL_LIGHT
+#endif
+#if defined SHORE_WAVES && defined VOXEL_LIGHT && !defined NO_SKY_WORLD
+#define SHORE_ON
+#endif
+const int SHORE_N = 192;
+const int SHORE_PAGES = 3;
+const vec2 SWELL_K[3] = vec2[3](vec2(118.0, 31.0), vec2(-94.0, 99.0), vec2(-34.0, -126.0));
+const vec2 SWELL_DIR[3] = vec2[3](vec2(0.967180, 0.254090), vec2(-0.688559, 0.725184), vec2(-0.260522, -0.965466));
+const float SWELL_P[3] = float[3](6.1042, 5.4552, 5.7064);
+const float SURF_C0 = 5.5;
+const float SURF_CS = 2.6;
+const float SURF_K = 0.55;
+const float SURF_DEEP = (SURF_C0 * SURF_C0 - SURF_CS * SURF_CS) / (2.0 * SURF_K);
+#if defined SHORE_ON && !defined SHORE_WRITER
+uniform sampler2D shoreTexA;
+uniform sampler2D colortex4;
+vec3 swellShare() { return texelFetch(colortex4, ivec2(297, 512), 0).rgb; }
+bool surfNear() { return texelFetch(colortex4, ivec2(297, 512), 0).a > 0.9; }
+vec4 shorePage(vec2 xz, int page) {
+vec2 p = clamp((xz + cameraPositionFract.xz) / float(SHORE_N) + 0.5, 0.5 / float(SHORE_N), 1.0 - 0.5 / float(SHORE_N));
+return textureLod(shoreTexA, vec2(p.x, (p.y + float(page)) / float(SHORE_PAGES)), 0.0);
+}
+float shoreDistance(vec2 xz) {
+vec2 p = clamp(xz + cameraPositionFract.xz + float(SHORE_N / 2) - 0.5, vec2(2.0), vec2(float(SHORE_N) - 4.0));
+vec2 i = floor(p), f = p - i, f2 = f * f, f3 = f2 * f;
+vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0, w2 = 1.0 - w0 - w1 - w3;
+vec2 g0 = w0 + w1, g1 = w2 + w3;
+const vec2 S = 1.0 / vec2(float(SHORE_N), float(SHORE_N * SHORE_PAGES));
+vec2 c0 = (i - 0.5 + w1 / g0) * S, c1 = (i + 1.5 + w3 / g1) * S;
+return g0.y * (g0.x * textureLod(shoreTexA, vec2(c0.x, c0.y), 0.0).r + g1.x * textureLod(shoreTexA, vec2(c1.x, c0.y), 0.0).r)
++ g1.y * (g0.x * textureLod(shoreTexA, vec2(c0.x, c1.y), 0.0).r + g1.x * textureLod(shoreTexA, vec2(c1.x, c1.y), 0.0).r);
+}
+vec2 shoreWorld(vec2 xz) { return eyePlace().xz + xz; }
+float surfSize(float open) {
+open = max(open, 44.0 * nearSea * smoothstep(13.0, 24.0, open));
+return smoothstep(9.0, 40.0, open);
+}
+float surfTall(float size) {
+return mix(0.16, 1.25, size * size) * (1.0 + 0.30 * rainStrength + 0.35 * thunderStrength * rainStrength) * SHORE_WAVE_HEIGHT;
+}
+struct Shore {
+float d;
+vec2 n;
+float size;
+float beach;
+float depth;
+vec3 swell;
+vec2 w;
+};
+Shore shoreAt(vec2 xz) {
+Shore s;
+s.d = shoreDistance(xz) - 0.5;
+vec2 g = 0.5 * vec2(shoreDistance(xz + vec2(1.0, 0.0)) - shoreDistance(xz - vec2(1.0, 0.0)), shoreDistance(xz + vec2(0.0, 1.0)) - shoreDistance(xz - vec2(0.0, 1.0)));
+s.n = -g / max(length(g), 0.5);
+vec4 c = shorePage(xz + s.n * min(s.d, 0.0), 0);
+s.size = surfSize(c.g);
+s.beach = smoothstep(0.35, 0.80, c.a);
+vec4 q = shorePage(xz - s.n * max(2.2 - s.d, 0.0), 1);
+s.swell = q.rgb;
+s.depth = q.a;
+s.w = shoreWorld(xz);
+return s;
+}
+float surfSpeed(float d) { return min(sqrt(SURF_CS * SURF_CS + 2.0 * SURF_K * max(d, 0.0)), SURF_C0); }
+float swellDelay(float d, float a) {
+if (d >= SURF_DEEP) return 0.0;
+d = max(d, 0.0);
+float s = sqrt(max(1.0 - a * a, 1e-3)), c = surfSpeed(d), q = s * c / SURF_C0;
+float out_ = 0.5 * SURF_C0 * (sqrt(max(1.0 - s * s, 0.0)) + asin(min(s, 0.99999)) / s);
+float here = 0.5 * (c * sqrt(1.0 - q * q) + asin(q) * SURF_C0 / s);
+return (out_ - here) / SURF_K - a * (SURF_DEEP - d) / SURF_C0;
+}
+vec2 swellCrest(int k, float i, vec2 w) {
+vec2 o = vec2(hash11(i * 0.317 + float(k) * 7.1 + 5.0), hash11(i * 0.731 + float(k) * 3.3 + 9.0)) * 251.0;
+float set = 0.80 + 0.20 * sin(i * 0.86 + float(k) * 2.0);
+float part = noise2(w * 0.026 + o) * 0.82 + noise2(w * 0.071 + o.yx) * 0.18;
+return vec2(set * mix(0.34, 1.22, smoothstep(0.22, 0.64, part)),
+(noise2(w * 0.034 + o.yx + 31.0) - 0.5) * 0.19 + (noise2(w * 0.12 + o) - 0.5) * 0.03);
+}
+struct Breaker {
+float A0, A;
+float lip;
+float b;
+float Lb, Lf;
+float face;
+};
+Breaker surfBreaker(float h, float dc, float z, float beach, float tau, vec3 run) {
+Breaker w;
+w.A0 = h * (1.0 + 0.24 * (1.0 - smoothstep(7.0, 18.0, dc))) * (1.0 - smoothstep(16.0, 46.0, dc));
+float q = w.A0 / max(z, 0.05);
+w.face = smoothstep(0.24, 0.48, q);
+w.lip = saturate((q - 0.44) / 0.28);
+w.b = smoothstep(0.68, 0.98, q);
+w.A = mix(w.A0, min(w.A0, max(0.95 * z + 0.30, 0.10 + 0.30 * h)), w.b);
+w.Lb = mix(3.4, 1.9, (1.0 - smoothstep(4.0, 14.0, dc))) + 0.9 * w.b;
+w.Lf = mix(w.Lb, mix(0.12 + 0.68 * h, 0.20 + 0.30 * h, w.b), w.face);
+if (tau > 0.0) {
+float x = min(tau / max(run.y, 0.3), 1.0);
+w.A *= mix(exp(-tau * 2.2), (1.0 - 0.80 * x * (2.0 - x)) * exp(-tau / 3.0), beach);
+w.Lf = mix(w.Lf, 0.16, x);
+}
+return w;
+}
+float swellHere(Shore s, int k, vec3 share, float a) { return s.swell[k] * share[k] * smoothstep(-0.45, 0.70, a); }
+float surfDepth(float dc, float floor_, float beach) {
+float even = 0.12 + 0.30 * max(dc, 0.0);
+return mix(max(floor_, 0.5), clamp(floor_, 0.62 * even, even), beach);
+}
+vec2 surfBusy(vec3 p, float t) {
+Shore s = shoreAt(p.xz);
+if (s.size <= 0.0 || s.d > 36.0) return vec2(0.0);
+vec3 share = swellShare();
+vec2 r = vec2(s.d < 1.9 ? 1.0 : 0.0, 0.0);
+float H = surfTall(s.size), c = surfSpeed(s.d);
+for (int k = 0; k < 3; k++) {
+float a = dot(s.n, SWELL_DIR[k]), amp = swellHere(s, k, share, a), P = SWELL_P[k];
+if (amp < 0.03) continue;
+float ph = (t - swellDelay(s.d, a)) / P - dot(s.w, SWELL_K[k]) / 4096.0;
+if (abs(ph - floor(ph + 0.5)) * P * c > 7.5) continue;
+float i = floor(ph + 0.5);
+vec2 m = swellCrest(k, i, s.w);
+float u = (i + m.y - ph) * P * c, h = H * amp * m.x;
+r.x = max(r.x, (1.0 - smoothstep(3.4, 6.0, abs(u))));
+Breaker w = surfBreaker(h, s.d + u, surfDepth(s.d + u, s.depth, s.beach), s.beach, 0.0, vec3(1.0));
+r.y = max(r.y, smoothstep(0.02, 0.12, w.lip) * (1.0 - smoothstep(0.7, 1.0, w.b)) * (1.0 - smoothstep(0.0, 0.35, max(-0.3 - u, u - 1.9 * w.A0))));
+}
+return r;
+}
+#endif
+layout(vertices = 3) out;
+in vec2 vUv[];
+in vec2 vLight[];
+in vec4 vColor[];
+in vec3 vNormal[];
+in vec3 vPlayerPos[];
+in float vTop[];
+flat in int vMaterial[];
+out vec2 cUv[];
+out vec2 cLight[];
+out vec4 cColor[];
+out vec3 cNormal[];
+out vec3 cPlayerPos[];
+out float cTop[];
+out int cMaterial[];
+float pieces(vec3 a, vec3 b) {
+#ifdef SHORE_ON
+vec3 p = 0.5 * (a + b);
+if (maxOf(abs(p.xz)) > float(SHORE_N / 2) - 8.0 || !surfNear()) return 1.0;
+vec2 busy = surfBusy(p, frameTimeCounter);
+if (busy.x <= 0.0) return 1.0;
+float want = mix(mix(0.60, 0.085, busy.x) + length(p) * 0.0075, 0.030 + length(p) * 0.0030, busy.y);
+return clamp(length(a - b) / want, 1.0, 40.0);
+#else
+return 1.0;
+#endif
+}
+void main() {
+cUv[gl_InvocationID] = vUv[gl_InvocationID];
+cLight[gl_InvocationID] = vLight[gl_InvocationID];
+cColor[gl_InvocationID] = vColor[gl_InvocationID];
+cNormal[gl_InvocationID] = vNormal[gl_InvocationID];
+cPlayerPos[gl_InvocationID] = vPlayerPos[gl_InvocationID];
+cTop[gl_InvocationID] = vTop[gl_InvocationID];
+cMaterial[gl_InvocationID] = vMaterial[gl_InvocationID];
+gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position;
+if (gl_InvocationID == 0) {
+vec3 o = vec3(1.0);
+if (vMaterial[0] == MAT_WATER && vTop[0] + vTop[1] + vTop[2] > 2.5) {
+o = vec3(pieces(vPlayerPos[1], vPlayerPos[2]), pieces(vPlayerPos[2], vPlayerPos[0]), pieces(vPlayerPos[0], vPlayerPos[1]));
+}
+gl_TessLevelOuter[0] = o.x;
+gl_TessLevelOuter[1] = o.y;
+gl_TessLevelOuter[2] = o.z;
+gl_TessLevelInner[0] = max(o.x, max(o.y, o.z));
+}
+}

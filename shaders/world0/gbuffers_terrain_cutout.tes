@@ -1,0 +1,771 @@
+#version 400 compatibility
+#extension GL_ARB_shader_image_load_store : enable
+#extension GL_ARB_cull_distance : enable
+#define STAGE_TESS_EVALUATION
+#define GB_GRASS
+#define GB_TERRAIN
+#define PROGRAM_GBUFFERS_TERRAIN_CUTOUT
+#define WORLD_OVERWORLD
+#include "/lib/settings.glsl"
+#include "/lib/mood.glsl"
+uniform mat4 gbufferModelView;
+uniform mat4 gbufferModelViewInverse;
+uniform mat4 gbufferProjection;
+uniform mat4 gbufferProjectionInverse;
+uniform vec3 cameraPosition;
+uniform ivec3 cameraPositionInt;
+uniform vec3 cameraPositionFract;
+vec3 eyePlace() { return vec3(((cameraPositionInt + 8192) & 16383) - 8192) + cameraPositionFract; }
+uniform vec3 sunPosition;
+uniform float viewWidth;
+uniform float viewHeight;
+uniform float frameTime;
+uniform float frameTimeCounter;
+uniform float rainStrength;
+uniform float thunderStrength;
+uniform int frameCounter;
+uniform float snowCover;
+uniform float yearNow;
+const float TAU = 6.28318530717959;
+#define saturate(x) clamp(x, 0.0, 1.0)
+float maxOf(vec2 v) { return max(v.x, v.y); }
+float maxOf(vec3 v) { return max(v.x, max(v.y, v.z)); }
+float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 srgbToLinear(vec3 c) {
+return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+}
+vec3 linearToSrgb(vec3 c) {
+c = max(c, 0.0);
+return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+vec2 hash22(vec2 p) {
+vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+p3 += dot(p3, p3.yzx + 33.33);
+return fract((p3.xx + p3.yz) * p3.zy);
+}
+vec3 hash33(vec3 p3) {
+p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
+p3 += dot(p3, p3.yxz + 33.33);
+return fract((p3.xxy + p3.yxx) * p3.zyx);
+}
+const vec2 JITTER[16] = vec2[16](vec2(0.0, -0.166666667), vec2(-0.25, 0.166666667), vec2(0.25, -0.388888889), vec2(-0.375, -0.055555556), vec2(0.125, 0.277777778), vec2(-0.125, -0.277777778), vec2(0.375, 0.055555556), vec2(-0.4375, 0.388888889), vec2(0.0625, -0.462962963), vec2(-0.1875, -0.12962963), vec2(0.3125, 0.203703704), vec2(-0.3125, -0.351851852), vec2(0.1875, -0.018518519), vec2(-0.0625, 0.314814815), vec2(0.4375, -0.240740741), vec2(-0.46875, 0.092592593));
+vec2 jitterPixels(int frame) { return JITTER[frame & 15]; }
+vec2 taaJitterPixels() {
+#ifdef TAA
+return jitterPixels(frameCounter);
+#else
+return vec2(0.0);
+#endif
+}
+vec2 taaJitterNdc() { return taaJitterPixels() * 2.0 / vec2(viewWidth, viewHeight); }
+#if defined VOXY || defined DISTANT_HORIZONS
+#define FAR_TERRAIN
+#endif
+#ifndef VOXY_PATCH
+uniform sampler2D noisetex;
+#endif
+float noise2(vec2 x) {
+vec2 i = floor(x);
+vec2 f = fract(x);
+f = f * f * (3.0 - 2.0 * f);
+#ifdef VOXY_PATCH
+ivec2 p = ivec2(i);
+return mix(mix(texelFetch(noisetex, p & 255, 0).r, texelFetch(noisetex, (p + ivec2(1, 0)) & 255, 0).r, f.x),
+mix(texelFetch(noisetex, (p + ivec2(0, 1)) & 255, 0).r, texelFetch(noisetex, (p + ivec2(1, 1)) & 255, 0).r, f.x), f.y);
+#else
+vec4 g = textureGather(noisetex, (i + 1.0) / 256.0, 0);
+return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
+#endif
+}
+vec2 noise2v(vec2 x) {
+vec2 i = floor(x);
+vec2 f = fract(x);
+f = f * f * (3.0 - 2.0 * f);
+#ifdef VOXY_PATCH
+ivec2 p = ivec2(i);
+return mix(mix(texelFetch(noisetex, p & 255, 0).gb, texelFetch(noisetex, (p + ivec2(1, 0)) & 255, 0).gb, f.x),
+mix(texelFetch(noisetex, (p + ivec2(0, 1)) & 255, 0).gb, texelFetch(noisetex, (p + ivec2(1, 1)) & 255, 0).gb, f.x), f.y);
+#else
+vec4 g = textureGather(noisetex, (i + 1.0) / 256.0, 1), b = textureGather(noisetex, (i + 1.0) / 256.0, 2);
+return mix(mix(vec2(g.w, b.w), vec2(g.z, b.z), f.x), mix(vec2(g.x, b.x), vec2(g.y, b.y), f.x), f.y);
+#endif
+}
+#define MAT_LEAVES 3
+#define MAT_PLANT 4
+#define MAT_PLANT_UPPER 6
+#define MAT_STEM 10
+#define GROWS_NOT 0
+#define GROWS_TURF 1
+#define GROWS_SHORT 2
+#define GROWS_TALL 3
+#define GROWS_TALL_TOP 4
+#define GROWS_SOFT 5
+#define GROWS_DOUBLE 6
+#define GROWS_DOUBLE_TOP 7
+#define GROWS_WOODY 8
+#define GROWS_GRAIN 9
+#define GROWS_GREEN 10
+#define GROWS_CROWN 11
+#define GROWS_NEEDLES 12
+#define GROWS_BLOSSOM 13
+#define GROWS_FERN 14
+#define GROWS_FERN_HIGH 15
+#define GROWS_FERN_TOP 16
+#define GROWS_FLOWER 20
+bool growsCrown(int k) { return k >= GROWS_CROWN && k <= GROWS_BLOSSOM; }
+bool growsTop(int k) { return k == GROWS_DOUBLE_TOP || k == GROWS_TALL_TOP || k == GROWS_FERN_TOP; }
+bool matIsFoliage(int m) { return m >= MAT_LEAVES && m <= MAT_STEM; }
+#if defined WORLD_OVERWORLD && defined GRASS_REACTS && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS
+#define GRASS_LIVING
+#endif
+const int GRASS_N = 512;
+const int GRASS_MASK = GRASS_N - 1;
+const float GRASS_CELLS = 10.0;
+const float GRASS_REACH = float(GRASS_N / 2) / GRASS_CELLS - 2.0;
+#ifdef GRASS_LIVING
+#ifdef GRASS_WRITER
+layout(r32ui) uniform uimage2D bodyImg;
+#endif
+uniform sampler2D grassTex;
+vec3 grassTouch(vec3 root, float tall, out vec2 speed) {
+speed = vec2(0.0);
+float edge = max(abs(root.x), abs(root.z));
+if (edge > GRASS_REACH - 1.0) return vec3(0.0);
+vec2 q = (cameraPositionFract.xz + root.xz) * GRASS_CELLS - 0.5, f = fract(q);
+ivec2 i = cameraPositionInt.xz * int(GRASS_CELLS) + ivec2(floor(q));
+vec3 r = vec3(0.0);
+float y = 0.0, w = 1e-4;
+for (int k = 0; k < 4; k++) {
+ivec2 o = ivec2(k & 1, k >> 1), c = (i + o) & GRASS_MASK;
+vec2 m = mix(1.0 - f, f, vec2(o));
+float e = m.x * m.y;
+vec2 b = texelFetch(grassTex, c + ivec2(0, GRASS_N), 0).rg;
+vec4 a = texelFetch(grassTex, c, 0);
+r += e * vec3(a.rg, b.r);
+speed += e * a.ba;
+y += e * b.r * b.g; w += e * b.r;
+}
+float over = y / w - (root.y + cameraPositionFract.y);
+float k = smoothstep(tall + 0.14, tall * 0.5, over) * smoothstep(-0.9, -0.45, over);
+k *= 1.0 - smoothstep(GRASS_REACH - 6.0, GRASS_REACH - 1.0, edge);
+speed *= k;
+return r * k;
+}
+#endif
+const vec2 WIND_DIR = vec2(0.946, 0.324);
+float gWindBack = 0.0;
+float windGust(vec2 xz) {
+vec2 gp = xz * 0.021 - WIND_DIR * (frameTimeCounter - gWindBack) * 0.085;
+float g = noise2(gp) * 0.65 + noise2(gp * 2.7 + 9.3) * 0.35;
+return 0.25 + 1.5 * g * g;
+}
+float windStorm() { return 1.0 + 1.3 * rainStrength + 1.2 * thunderStrength * rainStrength; }
+vec2 windWaveAt(vec2 q, float gust, float t) {
+float late = (noise2(vec2(q.x * 0.050 - t * 0.21, q.y * 0.085) + 31.0) - 0.5) * 7.5 + (noise2(vec2(q.x * 0.16 - t * 0.67, q.y * 0.21) + 7.0) - 0.5) * 2.0;
+float a = q.x * 0.80 - t * 3.40 + late, b = q.x * 1.28 + q.y * 0.46 - t * 4.90 + late * 1.5;
+float front = 0.5 + 0.5 * sin(a - 0.55 * sin(a));
+float press = 0.28 + 1.05 * front * sqrt(front) + 0.22 * (0.5 + 0.5 * sin(b));
+return vec2(gust * press, sin(a * 0.5 + late) * 0.6 + sin(b + 1.0) * 0.4);
+}
+vec2 windWave2(vec2 xz, out vec2 before) {
+vec2 q = vec2(dot(xz, WIND_DIR), dot(xz, vec2(-WIND_DIR.y, WIND_DIR.x)));
+float gust = windGust(xz);
+before = windWaveAt(q, gust, frameTimeCounter - frameTime);
+return windWaveAt(q, gust, frameTimeCounter);
+}
+#if defined COLORED_LIGHT && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS
+#define VOXEL_LIGHT
+#endif
+#if defined IRIS_FEATURE_CUSTOM_IMAGES && defined WORLD_OVERWORLD && (defined ROUND_CROWNS || defined SOFT_LAND || defined LEAVES_3D)
+#define SHAPES
+#endif
+#if defined SHAPES && defined SHAPE_WRITER
+layout(r16ui) uniform writeonly uimage3D shapeImg;
+#endif
+#ifdef SURFACE_SHORE
+#if defined SHORE_WAVES && defined VOXEL_LIGHT && !defined NO_SKY_WORLD
+#define SHORE_ON
+#endif
+#endif
+#if SEASONS > 0
+vec3 seasonColor(vec3 lin, vec3 wp, bool leaves) {
+float tree = noise2(wp.xz * 0.085 + 31.0);
+float early = noise2(wp.xz * 0.060 + 77.0) - 0.5;
+float y = yearNow + early * 0.5;
+float spring = max(1.0 - abs(y - 0.5) * 1.25, 0.0) + max(1.0 - abs(y - 4.5) * 1.25, 0.0);
+float autumn = smoothstep(2.0, 2.45, y) * (1.0 - smoothstep(3.0, 3.4, y));
+float winter = max(smoothstep(3.0, 3.4, y), 1.0 - smoothstep(-0.1, 0.25, y));
+float l = luminance(lin);
+vec3 springC = vec3(0.86, 1.08, 0.30), autumnC, winterC;
+if (leaves) {
+autumnC = mix(vec3(1.62, 1.00, 0.16), vec3(2.10, 0.78, 0.10), smoothstep(0.30, 0.52, tree));
+autumnC = mix(autumnC, vec3(2.75, 0.50, 0.16), smoothstep(0.55, 0.75, tree));
+winterC = vec3(1.18, 0.98, 0.72);
+} else {
+autumnC = vec3(1.42, 1.00, 0.34);
+winterC = vec3(1.30, 0.98, 0.56);
+}
+lin = mix(lin, l * springC, 0.45 * spring);
+lin = mix(lin, l * autumnC, autumn * (leaves ? 0.94 : 0.55));
+lin = mix(lin, l * winterC * 0.95, winter * (leaves ? 0.82 : 0.70));
+return lin;
+}
+#endif
+vec3 surfaceFoliage(vec3 srgb, vec3 tint, vec3 wp, int mat) {
+#ifdef NATURAL_FOLIAGE
+if (tint.g > tint.b * 1.12 && tint.g >= tint.r * 0.96 && srgb.g > srgb.b) {
+vec3 lin = srgbToLinear(srgb);
+vec3 leaf = vec3(max(lin.r, lin.g * 0.24), lin.g * 0.97, max(lin.b, lin.g * 0.12));
+lin = mix(lin, leaf, mat == MAT_LEAVES ? 0.15 : 0.30) * (matIsFoliage(mat) ? 1.04 : 0.96);
+{
+float y0 = luminance(lin), g = max(lin.g, 1e-5);
+vec2 rb = lin.rb / g, lo = mat == MAT_LEAVES ? vec2(0.42, 0.18) : vec2(0.55, 0.215), hi = mat == MAT_LEAVES ? vec2(0.68, 0.34) : vec2(0.68, 0.32);
+rb = mix(clamp(rb, lo, hi), rb, 0.22);
+lin = g * vec3(rb.x, 1.0, rb.y);
+lin *= y0 / max(luminance(lin), 1e-6);
+}
+{
+bool crown = mat == MAT_LEAVES;
+float tree = noise2(wp.xz * 0.075 + wp.y * 0.012 + 12.0) - 0.5;
+float branch = noise2(wp.xz * 0.46 + wp.y * vec2(0.37, -0.31) + 40.0) - 0.5;
+lin *= 1.0 + tree * (crown ? 0.34 : 0.22) + branch * (crown ? 0.46 : 0.15);
+lin.r *= 1.0 + (noise2(wp.xz * 0.051 + 77.0) - 0.5) * (crown ? 0.34 : 0.20);
+}
+#if SEASONS > 0
+bool evergreen = abs(tint.r - tint.b) < 0.03 && mat == MAT_LEAVES;
+if (!evergreen) lin = seasonColor(lin, wp, mat == MAT_LEAVES);
+#endif
+srgb = linearToSrgb(max(lin, vec3(0.0)));
+} else if (mat >= MAT_PLANT && mat <= MAT_PLANT_UPPER && srgb.g > max(srgb.r, srgb.b) * 1.12) {
+vec3 lin = srgbToLinear(srgb);
+float l = luminance(lin);
+srgb = linearToSrgb(mix(lin, vec3(max(lin.r, lin.g * 0.50), lin.g * 0.86, max(lin.b, lin.g * 0.22)) * 0.5 + l * vec3(0.66, 1.18, 0.30) * 0.42, 0.72));
+} else if (mat == MAT_LEAVES) {
+float branch = noise2(wp.xz * 0.46 + wp.y * vec2(0.37, -0.31) + 40.0) - 0.5;
+srgb *= 1.0 + branch * 0.16;
+}
+#endif
+return srgb;
+}
+uniform sampler2D gtexture;
+#if defined MC_GL_ARB_cull_distance || MC_GL_VERSION >= 450
+const bool BLADES = true;
+#else
+const bool BLADES = false;
+#endif
+const float LAWN = GRASS_DENSITY == 1 ? 44.0 : (GRASS_DENSITY == 2 ? 84.0 : 138.0);
+const float TUFT_LOW = 9.0, TUFT_HIGH = 12.0;
+const float LOD_FINE = 14.0, LOD_COARSE = 32.0, LOD_TUFT = 14.0;
+const float GRAIN = 9.0, GRAIN_FINE = 15.0;
+const float FLOWERS = 4.0, FRONDS = 1.7;
+const float CROWN = LEAVES_DENSITY == 1 ? 7.0 : (LEAVES_DENSITY == 2 ? 13.0 : 16.0);
+const float CROWN_FULL = 10.0, CROWN_FINE = 13.0;
+#ifndef FAR_TUFT
+#define FAR_TUFT 0.80
+#endif
+const float GROWING = 0.34;
+bool isBank(vec3 n, vec3 tint, vec3 across) {
+#ifdef SOFT_LAND
+return abs(n.y) < 0.1 && maxOf(abs(tint - vec3(tint.g))) > 0.02 && across.y > 0.30 * length(across);
+#else
+return false;
+#endif
+}
+int ribbonLines(int parts) { return parts == 4 ? 3 : 2; }
+vec3 unpackDir(uint p) { return (vec3(uvec3(p, p >> 10, p >> 20) & 1023u) - 511.0) / 511.0; }
+layout(quads, equal_spacing, ccw) in;
+patch in vec4 pA[3];
+patch in uvec4 pB[3];
+patch in vec4 pUv01;
+patch in vec4 pUv2Gust;
+patch in vec4 pSprite;
+patch in vec4 pMidLevel;
+patch in uvec4 pMore;
+#define pUvLight0 vec4(pUv01.xy, unpackUnorm2x16(pB[0].y))
+#define pUvLight1 vec4(pUv01.zw, unpackUnorm2x16(pB[1].y))
+#define pUvLight2 vec4(pUv2Gust.xy, unpackUnorm2x16(pB[2].y))
+#define pColor0 unpackUnorm4x8(pB[0].x)
+#define pColor1 unpackUnorm4x8(pB[1].x)
+#define pColor2 unpackUnorm4x8(pB[2].x)
+#define pOut0 unpackDir(pB[0].z)
+#define pOut1 unpackDir(pB[1].z)
+#define pOut2 unpackDir(pB[2].z)
+#define pMove0 (unpackDir(pB[0].w) * pA[0].w)
+#define pMove1 (unpackDir(pB[1].w) * pA[0].w)
+#define pMove2 (unpackDir(pB[2].w) * pA[0].w)
+#define pNormal unpackDir(pMore.x)
+#define pMid pMidLevel.xyz
+#define pMean unpackUnorm4x8(pMore.y).rgb
+#define pGust pUv2Gust.zw
+#define pWhat ivec4(uvec4(pMore.z, pMore.z >> 8, pMore.z >> 16, pMore.z >> 24) & uvec4(255u, 255u, 255u, 127u))
+#define pHow vec4(pMidLevel.w, pA[1].w, pA[2].w, float(pMore.z >> 31))
+out vec4 vUvLight;
+out vec4 vTint;
+out vec4 vBladeTurf;
+out vec4 vNormalMove;
+out vec4 vPlaceMove;
+out vec4 vGreenMove;
+flat out vec4 vSprite;
+flat out vec4 vWhoWhat;
+vec2 vUv, vLight;
+vec4 vColor;
+vec3 vNormal, vWorldPos, vMove;
+vec2 gDir0 = vec2(0.0);
+float gBow0 = 0.0, gPress0 = 0.0;
+int vMaterial;
+float vLightLevel;
+vec2 vBlade;
+vec2 vWho;
+vec3 vGreen;
+vec2 vTurf;
+bool gBank = false;
+vec3 gUp = vec3(0.0, 1.0, 0.0);
+vec3 bladeColor(vec2 uv, vec3 tint, vec3 wp, bool plant) {
+vec3 own;
+if (plant) own = pMean;
+else if (gBank) own = vec3(0.565);
+else own = mix(pMean, textureLod(gtexture, uv, 0.0).rgb, 0.40);
+return surfaceFoliage(own * tint, tint, wp, MAT_PLANT) * vec3(0.96, 1.03, 1.0);
+}
+vec3 stem(vec2 d, float hinge, float bow, float s, out vec3 along) {
+float a = hinge + bow * s;
+along = vec3(d.x * sin(a), cos(a), d.y * sin(a));
+vec2 q = bow < 0.03 ? vec2(sin(hinge + 0.5 * bow * s), cos(hinge + 0.5 * bow * s)) * s : vec2(cos(hinge) - cos(a), sin(a) - sin(hinge)) / bow;
+return vec3(d.x * q.x, q.y, d.y * q.x);
+}
+void forces(vec3 root, float tall, vec3 r, float droop, float sky, out vec2 d, out float hinge, out float bow, out vec2 rest, out float press) {
+float t = frameTimeCounter;
+vec2 wp = root.xz + eyePlace().xz;
+float w1 = 5.0 + 2.6 * r.z, w2 = 3.6 + 2.2 * r.x;
+#ifdef WAVING_PLANTS
+float push_ = windStorm() * saturate(sky * 1.4 - 0.2) * WAVING_STRENGTH;
+vec2 wave0, wave = windWave2(root.xz + cameraPosition.xz, wave0) * push_;
+wave0 *= push_;
+float shiver = (0.05 + 0.05 * wave.x) * (pWhat.y == GROWS_GRAIN || pWhat.y == GROWS_GREEN ? 0.40 : 1.0);
+#else
+vec2 wave = vec2(0.0), wave0 = vec2(0.0);
+float shiver = 0.0;
+#endif
+press = wave.x;
+gPress0 = wave0.x;
+float phase = dot(wp, vec2(0.9, 1.3)) + r.y * 5.0;
+const vec2 ASIDE = vec2(-WIND_DIR.y, WIND_DIR.x);
+vec2 wind = WIND_DIR * (press * mix(0.48, 0.68, r.z) + shiver * sin(t * w1 + phase * 3.0)) + ASIDE * (wave.y * 0.10 + shiver * sin(t * w2 + phase * 2.1));
+vec2 wind0 = WIND_DIR * (wave0.x * mix(0.48, 0.68, r.z) + shiver * sin((t - frameTime) * w1 + phase * 3.0)) + ASIDE * (wave0.y * 0.10 + shiver * sin((t - frameTime) * w2 + phase * 2.1));
+float turn = r.y * TAU;
+vec2 comb = (noise2v(wp * 0.23 + 19.0) - 0.5) * 1.55 + (noise2v(wp * 0.061 + 47.0) - 0.5) * 1.25;
+rest = vec2(cos(turn), sin(turn)) * droop + comb * (0.34 + 0.60 * droop);
+vec2 lean = rest * (1.0 - 0.45 * saturate(press)) + wind, lean0 = rest * (1.0 - 0.45 * saturate(wave0.x)) + wind0;
+hinge = 0.0;
+#ifdef GRASS_LIVING
+if (pHow.w > 0.5) {
+vec2 speed;
+vec3 touch = grassTouch(root, tall, speed);
+if (dot(abs(touch), vec3(1.0)) > 0.004) {
+float a = (r.x - 0.5) * 1.5, trod = saturate(pow(touch.z, mix(0.55, 2.3, r.z)) * mix(0.80, 1.15, r.x));
+vec2 push = mat2(cos(a), sin(a), -sin(a), cos(a)) * (touch.xy - speed * 0.02 * r.y) * mix(0.75, 1.35, r.y);
+lean = lean * (1.0 - 0.75 * trod) + push * 1.55;
+vec2 way = push / max(length(push), 1e-3);
+lean = mix(lean, way * max(length(lean), 0.25), trod);
+hinge = trod * mix(1.05, 1.40, r.y);
+}
+}
+#endif
+bow = length(lean);
+d = lean / max(bow, 1e-4);
+bow = max(min(bow, mix(2.35, 1.72, saturate(hinge)) - hinge), 0.0);
+gBow0 = hinge > 0.0 ? bow : min(length(lean0), 2.35);
+gDir0 = hinge > 0.0 ? d : lean0 / max(length(lean0), 1e-4);
+}
+vec3 swayed(vec2 d, float hinge, float bow, float s, float L) {
+vec3 a;
+return (stem(d, hinge, bow, s, a) - stem(gDir0, hinge, gBow0, s, a)) * L;
+}
+float eyeWidth(vec3 p, float pixel) { return length(p) * pixel * 0.5; }
+void finish(vec3 p) {
+vWorldPos = p + cameraPosition;
+gl_Position = gbufferProjection * (gbufferModelView * vec4(p, 1.0));
+gl_Position.xy += taaJitterNdc() * gl_Position.w;
+}
+vec3 bladePoint(int c, int parts, bool ear, vec2 d, float hinge, float bow, float L, float wide, out vec3 along, out float w) {
+float s = float(c) / float(parts);
+if (ear) s = c == parts ? 1.0 : (c == parts - 1 ? 0.90 : s * 1.02);
+w = c == parts ? 0.0 : wide * (1.0 - s * s * 0.72) * (ear ? (c == parts - 1 ? 1.6 : 0.62) : 1.0);
+return stem(d, hinge, bow, s, along) * L;
+}
+void blade(int id, int c, float x) {
+int kind = pWhat.y, parts = pWhat.w;
+bool plant = kind != GROWS_TURF, high = kind == GROWS_TALL;
+float dist = pHow.z, s = float(c) / float(parts);
+float all_ = plant ? (high ? TUFT_HIGH : TUFT_LOW) : LAWN, share = max(pHow.y / all_, 0.02);
+float grown = saturate((pHow.y - float(id)) / (plant ? 1.6 : 2.0 + GROWING * pHow.y)), press, canopy;
+float pixel = 2.0 * gbufferProjectionInverse[1][1] / viewHeight;
+vec2 block = mod(floor(pMid.xz + cameraPosition.xz), 512.0), d, uv, light = pUvLight0.zw;
+vec4 tint = plant ? vec4(pColor0.rgb, 1.0) : pColor0;
+vec3 root, r;
+vec2 rest;
+float L, wide, hinge, bow;
+bool ear = false;
+if (plant) {
+float leaf = floor(fract(dot(pNormal, vec3(3.17, 5.31, 7.73)) + dot(pUvLight0.xy + pUvLight1.xy + pUvLight2.xy, vec2(97.3, 61.7))) * 61.0);
+vec3 q = hash33(vec3(block.yx, float(id) * 3.0 + leaf * 17.0 + 400.0)), own = hash33(vec3(block, 77.0));
+r = hash33(vec3(block, float(id) * 7.0 + leaf * 31.0));
+float ring = q.x * TAU, far_ = sqrt(q.y) * mix(0.34, 0.50, own.z);
+vec2 at = clamp(vec2(cos(ring), sin(ring)) * far_ + (own.xy - 0.5) * 0.38, -0.49, 0.49);
+root = pMid + vec3(at.x, -0.5, at.y);
+L = (high ? mix(0.85, 1.90, r.x * r.x * 0.6 + r.z * 0.4) : mix(0.36, 0.92, r.x)) * mix(0.6, 1.0, grown) * mix(0.78, 1.15, fract(own.x * 7.0 + own.y * 3.0));
+forces(root, L, r, mix(0.12, high ? 0.75 : 0.95, r.z) + far_ * 0.7, light.y, d, hinge, bow, rest, press);
+canopy = max(GRASS_HEIGHT * 0.95, L * 0.62);
+if (far_ > 0.12) rest += vec2(cos(ring), sin(ring)) * far_ * 1.1;
+if (hinge < 0.05 && far_ > 0.12) {
+vec2 o = d * bow + vec2(cos(ring), sin(ring)) * far_ * 1.1, o0 = gDir0 * gBow0 + vec2(cos(ring), sin(ring)) * far_ * 1.1;
+bow = min(length(o), 2.2); d = o / max(length(o), 1e-4);
+gBow0 = min(length(o0), 2.2); gDir0 = o0 / max(length(o0), 1e-4);
+}
+wide = GRASS_WIDTH * (high ? 1.10 : 1.02) * mix(0.75, 1.25, q.z) * min(inversesqrt(max(share, 0.05)), 3.0);
+wide = max(wide, length(root) * pixel * 1.15) * 0.5 * smoothstep(0.0, 0.4, grown);
+ear = high && q.z > 0.82 && parts == 4;
+uv = 0.5 * (pSprite.xy + pSprite.zw);
+} else {
+float half_ = step(dot((pA[0].xyz + pA[1].xyz + pA[2].xyz).xz / 3.0 - pMid.xz, vec2(1.0)), 0.0);
+if (gBank) half_ = 2.0 + step(pUvLight0.x + pUvLight1.x + pUvLight2.x, 1.5 * (pSprite.x + pSprite.z)) + dot(pNormal.xz, vec2(3.0, 7.0));
+vec2 u = fract(vec2(0.75487767, 0.56984029) * float(id + 1) + hash22(block + half_ * 57.3));
+if (u.x + u.y > 1.0) u = 1.0 - u;
+r = hash33(vec3(block, float(id) + half_ * 400.0));
+root = pA[0].xyz + (pA[1].xyz - pA[0].xyz) * u.x + (pA[2].xyz - pA[0].xyz) * u.y;
+vec2 wp = root.xz + eyePlace().xz;
+float thick = noise2(wp * 0.62 + 3.0) * 0.45 + noise2(wp * 0.17 + 40.0) * 0.55;
+canopy = GRASS_HEIGHT * mix(0.80, 1.26, smoothstep(0.24, 0.78, thick));
+L = canopy * mix(0.70, 1.28, r.x) * mix(0.34, 1.0, grown);
+L *= mix(pHow.x, 1.0, smoothstep(0.24, 0.56, length(root.xz - pMid.xz)));
+light = pUvLight0.zw + (pUvLight1.zw - pUvLight0.zw) * u.x + (pUvLight2.zw - pUvLight0.zw) * u.y;
+tint = pColor0 + (pColor1 - pColor0) * u.x + (pColor2 - pColor0) * u.y;
+uv = pUvLight0.xy + (pUvLight1.xy - pUvLight0.xy) * u.x + (pUvLight2.xy - pUvLight0.xy) * u.y;
+gUp = normalize(mix(vec3(0.0, 1.0, 0.0), pOut0 + (pOut1 - pOut0) * u.x + (pOut2 - pOut0) * u.y, 0.85));
+forces(root, L, r, mix(0.14, 0.62, r.z * r.z), light.y, d, hinge, bow, rest, press);
+wide = GRASS_WIDTH * mix(0.66, 1.26, r.z) * min(inversesqrt(share), 4.0);
+wide = max(wide, length(root) * pixel * 1.15) * 0.5 * smoothstep(0.0, 0.4, grown);
+}
+L *= 1.0 - (plant ? 0.15 : 0.45) * snowCover * smoothstep(0.93, 0.98, light.y);
+if (ear) s = c == parts ? 1.0 : (c == parts - 1 ? 0.90 : s * 1.02);
+vec2 rd = rest / max(length(rest), 1e-4), sd = vec2(-rd.y, rd.x);
+float tw = (fract(r.x * 7.13 + r.z * 3.71) - 0.5) * 0.9;
+sd = vec2(sd.x * cos(tw) - sd.y * sin(tw), sd.x * sin(tw) + sd.y * cos(tw));
+if (hinge > 0.0) {
+vec2 pd = vec2(-d.y, d.x);
+vec2 m2 = mix(vec2(sd.x * sd.x - sd.y * sd.y, 2.0 * sd.x * sd.y), vec2(pd.x * pd.x - pd.y * pd.y, 2.0 * pd.x * pd.y), saturate(hinge * 1.4));
+float a = 0.5 * atan(m2.y, m2.x + 1e-6);
+sd = vec2(cos(a), sin(a));
+}
+vec3 side = vec3(sd.x, 0.0, sd.y), along;
+float w;
+vec3 p = root + bladePoint(c, parts, ear, d, hinge, bow, L, wide, along, w);
+float morph = parts == 4 ? (plant ? smoothstep(LOD_TUFT * 0.8, LOD_TUFT, dist) : smoothstep(LOD_FINE * 0.8, LOD_FINE, dist))
+: (parts == 2 && !plant ? smoothstep(LOD_COARSE * 0.8, LOD_COARSE, dist) : 0.0);
+if (morph > 0.0 && (c & 1) == 1) {
+vec3 a0, a1;
+float w0, w1;
+vec3 q = 0.5 * (bladePoint(c - 1, parts, ear, d, hinge, bow, L, wide, a0, w0) + bladePoint(c + 1, parts, ear, d, hinge, bow, L, wide, a1, w1));
+p = mix(p, root + q, morph);
+along = normalize(mix(along, normalize(a0 + a1), morph));
+w = mix(w, 0.5 * (w0 + w1), morph);
+}
+vec3 out_ = cross(side, along);
+float eye = max(length(p), 1e-3), facing = -dot(out_, p) / eye;
+if (parts < 4 && facing < 0.0) x = -x;
+vNormal = normalize(normalize(mix(gUp, out_ * clamp(facing * 4.0, -1.0, 1.0), 0.45)) + side * (x * 0.32));
+vUv = uv; vLight = light; vColor = tint; vMaterial = MAT_PLANT; vLightLevel = -1.0; vSprite = pSprite;
+float under = saturate(1.0 - s * L / canopy);
+vTurf = vec2(mix(0.34, 1.0, exp(-1.7 * under)), press);
+vGreen = bladeColor(uv, tint.rgb, root + cameraPosition, plant);
+if (plant) vGreen *= mix(1.0, FAR_TUFT, smoothstep(14.0, 46.0, dist));
+vBlade = vec2(x, s);
+vWho = vec2(r.x, ear ? 1.0 : 0.0);
+vec3 across = cross(along, p / eye);
+float al = length(across), seen = dot(side, across) / max(al, 1e-3);
+float least = eye * pixel * 0.52 * min((1.0 - s) * 3.0, 1.0) * smoothstep(0.0, 0.4, grown);
+vec3 more = al > 1e-3 ? across / al * ((seen < 0.0 ? -1.0 : 1.0) * max(least - abs(seen) * w, 0.0)) : vec3(0.0);
+vMove = swayed(d, hinge, bow, s, L);
+finish(p + (side * w + more) * x);
+}
+void stalk(int id, int c, float x) {
+int parts = pWhat.w;
+bool green = pWhat.y == GROWS_GREEN;
+float dist = pHow.z, share = max(pHow.y / GRAIN, 0.02), grown = saturate((pHow.y - float(id)) / 1.5), pixel = 2.0 * gbufferProjectionInverse[1][1] / viewHeight, press;
+vec2 block = mod(floor(pMid.xz + cameraPosition.xz), 512.0), d, rest;
+vec2 turn = pUvLight0.xy + pUvLight1.xy + pUvLight2.xy - 1.5 * (pSprite.xy + pSprite.zw);
+int which = (abs(pNormal.x) > 0.5 ? 0 : 1) + (pNormal.x + pNormal.z > 0.0 ? 2 : 0) + (turn.x > 0.0 ? 4 : 0) + (turn.y > 0.0 ? 8 : 0), n = id * 16 + which;
+vec3 r = hash33(vec3(block, float(n) + 500.0)), q = hash33(vec3(block.yx, float(n) * 3.0 + 900.0));
+vec2 at = fract(vec2(0.75487767, 0.56984029) * float(n + 1) + hash22(block) + (q.xy - 0.5) * 0.10);
+vec3 root = pMid + vec3(at.x - 0.5, -0.5625, at.y - 0.5);
+vec2 wp = root.xz + eyePlace().xz;
+bool blade_ = (n & 3) == 3;
+float L = (green ? 0.70 : 0.90) * mix(0.84, 1.08, r.x) * mix(0.88, 1.10, noise2(wp * 0.13 + 5.0)) * mix(0.6, 1.0, grown) * (blade_ ? 0.80 : 1.0);
+vec2 light = pUvLight0.zw;
+float hinge, bow;
+forces(root, L, r, blade_ ? 0.95 : mix(0.06, 0.26, r.z), light.y, d, hinge, bow, rest, press);
+const float EAR = 0.80;
+float s, w, own = inversesqrt(max(share, 0.08));
+float slide = parts == 6 ? smoothstep(GRAIN_FINE * 0.75, GRAIN_FINE, dist) : 0.0;
+if (parts == 6) s = c == 0 ? 0.0 : (c == 1 ? 0.34 * (1.0 - slide) : (c == 2 ? mix(0.62, EAR, slide) : (c == 3 ? EAR : (c == 4 ? EAR + 0.002 : (c == 5 ? mix(0.90, 1.0, slide) : 1.0)))));
+else s = c == 0 ? 0.0 : (c == 1 ? EAR : (c == 2 ? EAR + 0.002 : 1.0));
+bool head = !blade_ && s > EAR + 0.001;
+if (blade_) { s = (float(c) - float(c & 1) * slide) / float(parts); w = 0.0085 * (1.0 - s * s * 0.96); }
+else w = head ? 0.030 : 0.0043;
+w = max(w * min(own, 2.6), eyeWidth(root, pixel) * (head ? 1.6 : 0.62)) * smoothstep(0.0, 0.4, grown);
+float nod = blade_ || green ? 0.10 : mix(0.35, 1.35, r.y * r.y) + 0.25 * press;
+vec3 p = vec3(0.0), was = vec3(0.0), along = vec3(0.0, 1.0, 0.0);
+vec2 own_ = rest * 0.6 + (r.xz - 0.5) * 0.35 + 1e-4, way = normalize(d + own_), way0 = normalize(gDir0 + own_);
+const int K = 7;
+for (int k = 0; k < K; k++) {
+float a = s * (float(k) + 0.5) / float(K), over = nod * smoothstep(0.66, 1.0, a), b = hinge + bow * a + over, b0 = hinge + gBow0 * a + over * (nod + (blade_ || green ? 0.0 : 0.25 * (gPress0 - press))) / nod;
+along = vec3(way.x * sin(b), cos(b), way.y * sin(b));
+p += along * (s / float(K));
+was += vec3(way0.x * sin(b0), cos(b0), way0.y * sin(b0)) * (s / float(K));
+}
+vMove = (p - was) * L;
+p = root + p * L;
+vec3 e = -normalize(p), side = cross(along, e);
+side /= max(length(side), 1e-3);
+vNormal = normalize(e * 0.45 + side * (x * 0.62) + vec3(0.0, 0.50, 0.0));
+vUv = 0.5 * (pSprite.xy + pSprite.zw); vLight = light; vColor = vec4(pColor0.rgb, 1.0); vMaterial = MAT_PLANT; vLightLevel = -1.0; vSprite = pSprite;
+float under = saturate(1.0 - (p.y - root.y) / 0.80);
+vTurf = vec2(mix(0.30, 1.0, exp(-2.0 * under)), press);
+vec3 grain = green ? vec3(0.31, 0.42, 0.16) : mix(vec3(0.735, 0.570, 0.315), vec3(0.795, 0.655, 0.420), r.z);
+vGreen = mix(bladeColor(vUv, pColor0.rgb, root + cameraPosition, true), grain, 0.78) * mix(0.90, 1.10, q.z);
+vBlade = vec2(x, blade_ ? s * 0.79 : s);
+vWho = vec2(r.x, green ? 3.0 : 2.0);
+finish(p + side * (w * x));
+}
+void flower(int id, int c, float x) {
+int species = pWhat.y - GROWS_FLOWER, parts = pWhat.w;
+float dist = pHow.z, share = max(pHow.y / FLOWERS, 0.05), grown = saturate((pHow.y - float(id & 2)) / 1.6), pixel = 2.0 * gbufferProjectionInverse[1][1] / viewHeight, press;
+vec2 block = mod(floor(pMid.xz + cameraPosition.xz), 512.0), d, rest, turn = pUvLight0.xy + pUvLight1.xy + pUvLight2.xy - 1.5 * (pSprite.xy + pSprite.zw);
+int which = (pNormal.x > 0.0 ? 1 : 0) + (pNormal.z > 0.0 ? 2 : 0) + (turn.x > 0.0 ? 4 : 0), n = (id >> 1) * 8 + which;
+vec3 r = hash33(vec3(block, float(n) + 1300.0)), q = hash33(vec3(block.yx, float(n) * 3.0 + 1700.0));
+vec2 at = (fract(vec2(0.75487767, 0.56984029) * float(n + 1) + hash22(block + 71.0)) - 0.5) * 1.06;
+vec3 root = pMid + vec3(at.x, -0.5, at.y);
+float tall = species == 0 ? 0.76 : (species == 1 ? 0.70 : (species == 2 ? 0.30 : (species == 3 ? 0.60 : (species == 4 ? 0.34 : (species == 5 ? 0.90 : (species == 6 ? 0.52 : (species == 7 ? 0.50 : 0.30)))))));
+float R = species == 0 ? 0.062 : (species == 1 ? 0.046 : (species == 2 ? 0.042 : (species == 3 ? 0.050 : (species == 4 ? 0.028 : (species == 5 ? 0.062 : (species == 6 ? 0.046 : (species == 7 ? 0.042 : 0.055)))))));
+float L = tall * mix(0.72, 1.12, r.x) * mix(0.6, 1.0, grown), hinge, bow;
+forces(root, L, r, mix(0.10, 0.42, r.z), pUvLight0.w, d, hinge, bow, rest, press);
+vLight = pUvLight0.zw; vColor = vec4(pColor0.rgb, 1.0); vMaterial = MAT_PLANT; vLightLevel = -1.0; vSprite = pSprite; vUv = 0.5 * (pSprite.xy + pSprite.zw);
+vec3 along, tip = root + stem(d, hinge, bow, 1.0, along) * L;
+if ((id & 1) == 1) {
+float s = float(c) / float(parts);
+vec3 p = root + stem(d, hinge, bow, s, along) * L, e = -normalize(p), side = cross(along, e);
+side /= max(length(side), 1e-3);
+float w = max(species == 2 || species == 6 ? 0.0060 : 0.0036, eyeWidth(p, pixel) * 0.7) * smoothstep(0.0, 0.4, grown);
+vNormal = normalize(e * 0.45 + side * (x * 0.62) + vec3(0.0, 0.5, 0.0));
+vTurf = vec2(mix(0.40, 1.0, s), press);
+vGreen = mix(bladeColor(mix(pSprite.xy, pSprite.zw, vec2(0.5, 0.85)), pColor0.rgb, root + cameraPosition, true), vec3(0.300, 0.390, 0.170), 0.70);
+vBlade = vec2(x, s * 0.79);
+vWho = vec2(r.x, 0.0);
+vMove = swayed(d, hinge, bow, s, L);
+finish(p + side * (w * x));
+return;
+}
+R = max(R * mix(0.78, 1.18, r.y) * min(inversesqrt(share), 2.4), eyeWidth(tip, pixel) * 1.3) * smoothstep(0.0, 0.5, grown);
+vec3 e = -normalize(tip), F, S, T;
+float v = float(c) / float(parts) * 2.0 - 1.0, cup = 0.0;
+vec2 size = vec2(R);
+if (species == 5 || species == 6 || species == 8) {
+T = species == 5 ? vec3(0.0, 1.0, 0.0) : along;
+S = cross(T, e); S /= max(length(S), 1e-3);
+F = cross(S, T);
+if (species == 6) size = vec2(R, R * 1.35);
+if (species == 8) size = vec2(R * 0.8, R * 1.9);
+tip += T * (species == 8 ? -size.y * 0.6 : size.y * 0.8);
+vNormal = normalize(F * 0.55 + S * x + T * (v * 0.9 + 0.25));
+} else {
+cup = species == 0 ? 0.62 : (species == 3 ? 0.10 : 0.30);
+vec3 sunW = normalize(mat3(gbufferModelViewInverse) * sunPosition);
+F = normalize(along * 0.7 + vec3(0.0, 0.35, 0.0) + (q - 0.5) * vec3(1.7, 0.5, 1.7) + sunW * (0.40 * smoothstep(-0.05, 0.10, sunW.y)));
+S = normalize(cross(F, vec3(q.z - 0.5, 0.21, q.x - 0.5)));
+T = cross(F, S);
+vNormal = normalize(F - (S * x + T * v) * cup * 0.8);
+if (dot(F, tip) > 0.0) { x = -x; vNormal = -vNormal; }
+}
+vec4 pick = textureLod(gtexture, mix(pSprite.xy, pSprite.zw, vec2(0.5 + 0.12 * (r.x - 0.5), 0.30)), 0.0);
+vGreen = pick.a > 0.5 ? pick.rgb : vec3(0.6);
+vTurf = vec2(1.0, press);
+vBlade = vec2(x, v * 0.5 + 0.5);
+vWho = vec2(floor(r.x * 97.0) + 0.5 * floor(q.y * 2.0), 8.0 + float(species));
+vMove = swayed(d, hinge, bow, 1.0, L);
+finish(tip + S * (x * size.x) + T * (v * size.y) + F * (cup * R * 0.42 * (v * v + 1.0)));
+}
+void frond(int id, int c, float x) {
+int parts = pWhat.w;
+bool high = pWhat.y == GROWS_FERN_HIGH;
+float s = (float(c) - (parts == 6 ? float(c & 1) * smoothstep(LOD_TUFT * 0.75, LOD_TUFT, pHow.z) : 0.0)) / float(parts), grown = saturate((pHow.y - float(id)) / 0.7), press, hinge, bow;
+vec2 block = mod(floor(pMid.xz + cameraPosition.xz), 512.0), d, rest, turn = pUvLight0.xy + pUvLight1.xy + pUvLight2.xy - 1.5 * (pSprite.xy + pSprite.zw);
+int which = (pNormal.x > 0.0 ? 1 : 0) + (pNormal.z > 0.0 ? 2 : 0) + (turn.x > 0.0 ? 4 : 0), n = id * 8 + which;
+vec3 r = hash33(vec3(block, float(n) + 2300.0)), own = hash33(vec3(block, 2777.0));
+float a = (float(n) * 0.38197 + own.x + (r.x - 0.5) * 0.10) * TAU, L = (high ? 1.35 : 0.82) * mix(0.66, 1.10, r.y) * smoothstep(0.0, 1.0, grown);
+vec2 way = vec2(cos(a), sin(a));
+vec3 root = pMid + vec3((own.y - 0.5) * 0.3 + way.x * 0.05, -0.5, (own.z - 0.5) * 0.3 + way.y * 0.05);
+forces(root, L, r, 0.2, pUvLight0.w, d, hinge, bow, rest, press);
+vec2 lean = way * mix(1.15, 1.75, r.z) + d * bow * 0.35;
+bow = length(lean);
+{
+vec2 lean0 = way * mix(1.15, 1.75, r.z) + gDir0 * gBow0 * 0.35;
+gBow0 = length(lean0);
+gDir0 = lean0 / gBow0;
+vMove = swayed(lean / bow, mix(0.22, 0.50, r.x) + hinge, bow, s, L);
+}
+vec3 along, p = root + stem(lean / bow, mix(0.22, 0.50, r.x) + hinge, bow, s, along) * L, side = vec3(-lean.y, 0.0, lean.x) / bow;
+float tw = (r.x - 0.5) * 0.5;
+vec3 up = cross(side, along);
+side = side * cos(tw) + up * sin(tw);
+up = cross(side, along);
+float W = L * (high ? 0.150 : 0.165);
+if (dot(up, root + vec3(way.x, 0.3, way.y) * 0.4 * L) > 0.0) x = -x;
+vec3 seen = dot(up, p) > 0.0 ? -up : up;
+vNormal = normalize(mix(vec3(0.0, 1.0, 0.0), seen, 0.60) + side * (x * 0.16));
+vLight = pUvLight0.zw; vColor = vec4(pColor0.rgb, 1.0); vMaterial = MAT_PLANT; vLightLevel = -1.0; vSprite = pSprite; vUv = 0.5 * (pSprite.xy + pSprite.zw);
+vGreen = bladeColor(vUv, pColor0.rgb, root + cameraPosition, true);
+vTurf = vec2(mix(0.42, 1.0, smoothstep(0.0, 0.6, s)), press);
+vBlade = vec2(x, s);
+vWho = vec2(r.y, 7.0);
+finish(p + side * (W * x) - up * (abs(x) * W * 0.22));
+}
+void twig(int id, int c, float x) {
+int kind = pWhat.y, parts = pWhat.w;
+float dist = pHow.z, share = max(pHow.y / CROWN, 0.02), grown = saturate((pHow.y - float(id)) / (1.2 + 0.3 * pHow.y)), s = float(c) / float(parts), press = pHow.x, t = frameTimeCounter;
+if (parts == 2 && c == 1) s = 0.5 - 0.5 * smoothstep(CROWN_FINE * 0.75, CROWN_FINE, dist);
+vec2 turn = pUvLight0.xy + pUvLight1.xy + pUvLight2.xy - 1.5 * (pSprite.xy + pSprite.zw);
+vec3 cell = vec3((cameraPositionInt + ivec3(floor(pMid + cameraPositionFract))) & 511);
+float face = dot(pNormal, vec3(1.0, 2.0, 4.0)) * 13.7 + (turn.x > 0.0 ? 57.3 : 0.0);
+vec2 u = fract(vec2(0.75487767, 0.56984029) * float(id + 1) + hash33(cell + face + 100.0).xy);
+if (u.x + u.y > 1.0) u = 1.0 - u;
+vec3 r = hash33(cell + vec3(float(id) * 7.0, face + 100.0, 3.0)), q = hash33(cell.zxy + vec3(face + 200.0, float(id) * 5.0, 90.0));
+vec3 root = pA[0].xyz + (pA[1].xyz - pA[0].xyz) * u.x + (pA[2].xyz - pA[0].xyz) * u.y;
+vec3 out_ = normalize(pOut0 + (pOut1 - pOut0) * u.x + (pOut2 - pOut0) * u.y + pNormal * 0.12);
+bool fir = kind == GROWS_NEEDLES, bloom = kind == GROWS_BLOSSOM;
+root += out_ * mix(-0.16, 0.12, q.x * sqrt(q.x));
+vec3 rnd = r - 0.5;
+vec3 along = normalize(out_ * (fir ? 0.75 : 0.48) + rnd * (fir ? vec3(1.7, 0.7, 1.7) : vec3(2.1)) + vec3(0.0, fir ? -0.34 : -0.22, 0.0));
+vec3 face_ = normalize(out_ * 0.55 + vec3(0.0, fir ? 1.10 : 0.55, 0.0) + (q - 0.5) * (fir ? 0.7 : 1.5));
+vec3 side = cross(along, face_);
+side /= max(length(side), 1e-3);
+#ifdef WAVING_LEAVES
+float w1 = 3.0 + 2.4 * r.z, beat = t * w1 + r.x * 40.0, stiff = fir ? 0.55 : 1.0, a = (press - 0.45) * 0.30 + sin(beat) * (0.05 + 0.13 * press) * stiff;
+float turned = pGust.x * (0.30 + 0.13 * stiff * sin(beat)) + cos(beat) * w1 * frameTime * (0.05 + 0.13 * press) * stiff;
+#else
+float a = 0.0, turned = 0.0;
+#endif
+vec3 n = cross(side, along);
+along = along * cos(a) + n * sin(a);
+n = cross(side, along);
+float size = min(inversesqrt(share), mix(2.7, 3.3, smoothstep(80.0, 150.0, dist))) * smoothstep(0.0, 0.5, grown), L = (fir ? 0.60 : (bloom ? 0.44 : 0.50)) * mix(0.72, 1.18, q.y) * size, W = L * (fir ? 0.38 : 0.43);
+vMove = pMove0 + (pMove1 - pMove0) * u.x + (pMove2 - pMove0) * u.y + n * (turned * s * L);
+vec3 mid = root + along * (0.5 * L);
+if (dot(n, mid) > 0.0) x = -x;
+vec3 p = root + along * (s * L) + side * (W * x) - vec3(0.0, 1.0, 0.0) * (s * s * L * (fir ? 0.22 : 0.16)) + n * (s * (1.0 - s) * L * 0.18);
+vec3 seen = dot(n, mid) > 0.0 ? -n : n;
+vNormal = normalize(mix(out_, seen, 0.50) + side * (x * 0.10));
+vUv = pUvLight0.xy + (pUvLight1.xy - pUvLight0.xy) * u.x + (pUvLight2.xy - pUvLight0.xy) * u.y;
+vLight = pUvLight0.zw + (pUvLight1.zw - pUvLight0.zw) * u.x + (pUvLight2.zw - pUvLight0.zw) * u.y;
+vColor = pColor0; vMaterial = MAT_LEAVES; vLightLevel = -1.0; vSprite = pSprite;
+vec4 dot_ = textureLod(gtexture, vUv, 0.0);
+vec3 own = mix(pMean, dot_.rgb, dot_.a > 0.5 ? (bloom ? 0.60 : 0.50) : 0.0);
+vGreen = surfaceFoliage(own * pColor0.rgb, pColor0.rgb, root + cameraPosition, MAT_LEAVES);
+vTurf = vec2(mix(0.46, 1.0, smoothstep(0.0, 0.85, q.x * 0.65 + s * 0.35)), press);
+vBlade = vec2(x, s);
+vWho = vec2(r.x + q.z * 7.0, fir ? 5.0 : (bloom ? 6.0 : 4.0));
+finish(p);
+}
+void grow() {
+float N = gl_TessLevelInner[0], v = gl_TessCoord.y;
+int i = int(gl_TessCoord.x * N + 0.5), kind = pWhat.y, blades = pWhat.z, parts = pWhat.w;
+float dist = pHow.z;
+gBank = kind == GROWS_TURF && isBank(pNormal, pColor0.rgb, cross(pA[1].xyz - pA[0].xyz, pA[2].xyz - pA[0].xyz));
+vec3 w = vec3(1.0, 0.0, 0.0);
+#if defined MC_GL_ARB_cull_distance || MC_GL_VERSION >= 450
+gl_CullDistance[0] = gl_CullDistance[1] = gl_CullDistance[2] = gl_CullDistance[3] = gl_CullDistance[4] = 1.0;
+if (blades > 0) {
+int each = parts + 1, row = (int(N + 0.5) + 1) / each, j = int(v * gl_TessLevelInner[1] + 0.5), k = i / each, c = i - k * each;
+int R = ribbonLines(parts), rib = j / R, line = j - rib * R;
+if (line == R - 1 || (line == 0 && rib > 0)) { if (((line == 0 ? rib - 1 : rib) & 1) == 0) gl_CullDistance[0] = -1.0; else gl_CullDistance[1] = -1.0; }
+if (c == parts || (c == 0 && k > 0)) { if (((c == 0 ? k - 1 : k) & 1) == 0) gl_CullDistance[2] = -1.0; else gl_CullDistance[3] = -1.0; }
+int which = rib * row + k;
+if (which > 0) {
+if (which > blades) gl_CullDistance[4] = -1.0;
+if (kind >= GROWS_FLOWER) flower(min(which, blades) - 1, c, line == 1 ? -1.0 : 1.0);
+else if (kind >= GROWS_FERN) frond(min(which, blades) - 1, c, line == 1 ? -1.0 : 1.0);
+else if (kind >= GROWS_CROWN) twig(min(which, blades) - 1, c, line == 1 ? -1.0 : 1.0);
+else if (kind == GROWS_GRAIN || kind == GROWS_GREEN) stalk(min(which, blades) - 1, c, line == 1 ? -1.0 : 1.0);
+else blade(min(which, blades) - 1, c, line == 1 ? -1.0 : 1.0);
+return;
+}
+w = c > 0 ? vec3(0.0, 1.0, 0.0) : (line != 1 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0));
+} else
+#endif
+if (N < 1.5) w = i == 0 ? (v < 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)) : (v < 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
+#ifdef GRASS_LIVING
+else {
+int lo = pA[0].xyz.y <= pA[1].xyz.y ? (pA[0].xyz.y <= pA[2].xyz.y ? 0 : 2) : (pA[1].xyz.y <= pA[2].xyz.y ? 1 : 2), hi = pA[0].xyz.y > pA[1].xyz.y ? (pA[0].xyz.y > pA[2].xyz.y ? 0 : 2) : (pA[1].xyz.y > pA[2].xyz.y ? 1 : 2);
+if (lo == hi) hi = (lo + 1) % 3;
+int md = 3 - lo - hi;
+float y0 = pA[lo].xyz.y, y1 = pA[md].xyz.y, y2 = pA[hi].xyz.y, u = float(i) / N, y = mix(y0, y2, u);
+bool lower = y < y1 - 1e-4 || (y2 - y1 < 1e-3 && i < int(N));
+float f = lower ? saturate((y - y0) / max(y1 - y0, 1e-4)) : saturate((y - y1) / max(y2 - y1, 1e-4));
+vec3 a = vec3(0.0), b = vec3(0.0);
+a[lo] = 1.0 - u; a[hi] = u;
+b[lower ? lo : md] = 1.0 - f; b[lower ? md : hi] += f;
+vec3 one = mix(pA[lo].xyz, pA[hi].xyz, 0.5), two = y1 - y0 > y2 - y1 ? mix(pA[lo].xyz, pA[md].xyz, 0.5) : mix(pA[md].xyz, pA[hi].xyz, 0.5);
+bool swap = dot(cross(pA[hi].xyz - one, two - one), cross(pA[1].xyz - pA[0].xyz, pA[2].xyz - pA[0].xyz)) < 0.0;
+w = mix(a, b, swap ? 1.0 - v : v);
+}
+#endif
+bool tuft = BLADES && (kind == GROWS_SHORT || kind == GROWS_TALL || kind == GROWS_TALL_TOP || kind == GROWS_GRAIN || kind == GROWS_GREEN || kind >= GROWS_FERN);
+float shown = tuft ? smoothstep(GRASS_DISTANCE * 0.60, GRASS_DISTANCE * 0.86, dist) : 1.0;
+vec3 p = pA[0].xyz * w.x + pA[1].xyz * w.y + pA[2].xyz * w.z;
+if (tuft && shown <= 0.0) p = pA[0].xyz;
+vMove = pMove0 * w.x + pMove1 * w.y + pMove2 * w.z;
+vMaterial = pWhat.x; vLightLevel = kind == GROWS_TURF ? -1.0 : pHow.x; vSprite = pSprite; vWho = vec2(0.0);
+vUv = pUvLight0.xy * w.x + pUvLight1.xy * w.y + pUvLight2.xy * w.z;
+vLight = pUvLight0.zw * w.x + pUvLight1.zw * w.y + pUvLight2.zw * w.z;
+vColor = pColor0 * w.x + pColor1 * w.y + pColor2 * w.z;
+vNormal = kind == GROWS_TURF || kind == GROWS_NOT ? normalize(pOut0 * w.x + pOut1 * w.y + pOut2 * w.z) : pNormal;
+vTurf = p.xz + cameraPositionFract.xz + vec2(cameraPositionInt.xz & 1);
+vGreen = vec3(0.0);
+vBlade = vec2(BLADES && kind == GROWS_TURF ? 1.0 - smoothstep(GRASS_DISTANCE * 0.45, GRASS_DISTANCE, dist) : 0.0, tuft && shown < 1.0 ? -2.0 - shown : -1.0);
+if (growsCrown(kind)) { vWho.x = 3.0; vWho.y = smoothstep(3.5, 6.0, length(pMid)); vBlade.x = saturate(pHow.y / CROWN * 3.0) * float(blades > 0); vGreen = pOut0 * w.x + pOut1 * w.y + pOut2 * w.z; }
+if (kind == GROWS_TURF) {
+bool edge = abs(pNormal.y) < 0.1 && maxOf(abs(pColor0.rgb - vec3(pColor0.g))) > 0.02;
+vWho.x = pNormal.y > 0.9 || gBank ? 1.0 : (edge ? 2.0 : 0.0);
+if (gBank) vBlade.x = 1.0;
+vWho.y = smoothstep(0.02, 0.50, pHow.y / LAWN);
+if (vWho.x == 1.0 && vBlade.x > 0.0) vGreen = bladeColor(vUv, vColor.rgb, p + cameraPosition, false);
+}
+#ifdef GRASS_LIVING
+if (N > 1.5 && blades == 0) {
+bool two = kind == GROWS_DOUBLE || kind == GROWS_DOUBLE_TOP || kind == GROWS_FERN_HIGH || kind == GROWS_FERN_TOP;
+float soil = pMid.y - (growsTop(kind) ? 1.5 : 0.5), tall = two ? 1.75 : 0.80, give = kind == GROWS_SOFT ? 1.0 : (kind == GROWS_WOODY ? 0.42 : 0.72);
+vec3 foot = vec3(pMid.x, soil, pMid.z);
+vec2 speed;
+vec3 touch = grassTouch(foot, tall, speed);
+float s = saturate((p.y - soil) / tall);
+vec2 lean = (touch.xy - speed * 0.045 * s) * give * 1.25;
+float bow = length(lean);
+vec2 d = lean / max(bow, 1e-4), off = p.xz - foot.xz;
+vec3 along, q = stem(d, touch.z * give * 0.85, min(bow, 1.7), s, along) * tall;
+float in_ = dot(off, d);
+vec3 wing = vec3(d.x * along.y, -length(along.xz), d.y * along.y) * in_;
+p = foot + q + wing + vec3(off.x - d.x * in_, p.y - soil - s * tall, off.y - d.y * in_);
+}
+#endif
+finish(p);
+}
+void main() {
+vMove = vec3(0.0);
+grow();
+vUvLight = vec4(vUv, vLight);
+vTint = vColor;
+vBladeTurf = vec4(vBlade, vTurf);
+vNormalMove = vec4(vNormal, vMove.x);
+vPlaceMove = vec4(vWorldPos, vMove.y);
+vGreenMove = vec4(vGreen, vMove.z);
+vWhoWhat = vec4(vWho, float(vMaterial), vLightLevel);
+}

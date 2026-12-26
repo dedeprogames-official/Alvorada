@@ -1,0 +1,26 @@
+# made by tools/menu.py: change the words there
+screen.DAY.comment=The sun, the colour of the sky and what stands on the horizon.
+screen.WATER.comment=Waves, reflections and the colour of the water.
+screen.CAMERA=§d◎ §fCamera & Colours
+screen.CAMERA.comment=Brightness, colours and the lens you look through.
+option.MOOD.comment=The feeling of the whole picture in one click. It tunes colour, light and air together, on top of everything else you choose. §a● Free§8  |  §7Default: §a♣ Natural
+option.ABOUT.comment=The dots tell what an option costs. Green is free, yellow costs a little, red costs a lot. Right click goes back one step. Shift and click brings back the default. Distances are in metres, and one block is one metre.
+option.FIREFLIES.comment=Small lights drift over meadows on warm, dry nights. Needs Coloured Light. §a● Free§8  |  §7Default: §fOn
+option.WATER_BIOME_TINT=§a●§r Biome Water Colour
+option.WATER_BIOME_TINT.comment=How much the biome colours the water. §a● Free§8  |  §7Default: §f50%
+option.SHORE_WAVES.comment=Waves roll in from the sea and break on the beach. Needs Coloured Light. §e● Costs a little§8  |  §7Default: §fOn
+option.WATER_LIGHT.comment=The water throws dancing sunlight onto walls and under bridges. Needs Living Water and Coloured Light. §e● Costs a little§8  |  §7Default: §fOn
+option.FALLING_LEAVES.comment=Now and then a leaf sails down, many more in autumn. Needs Coloured Light. §a● Free§8  |  §7Default: §fOn
+option.NATURAL_FOLIAGE.comment=Gives grass and leaves the colours of real plants. §a● Free§8  |  §7Default: §fOn
+option.COLORED_LIGHT=§e●§r Coloured Light
+option.COLORED_LIGHT.comment=Every block that shines lights up its surroundings in its own colour. §e● Costs a little§8  |  §7Default: §fOn
+option.LIGHT_GLOW.comment=Lamps have a soft glow in the air around them. Needs Light in the Air and Coloured Light. §a● Free§8  |  §7Default: §fOn
+option.COLORED_SHADOWS=§a●§r Coloured Shadows
+option.COLORED_SHADOWS.comment=Stained glass colours the light that passes through it. §a● Free§8  |  §7Default: §fOn
+option.INDIRECT_LIGHT.comment=Sunlit ground throws its colour onto walls and into the shade. §c● Costs a lot§8  |  §7Default: §fOn
+option.TRACED_LIGHT.comment=Follows real rays of light through the blocks around you. Needs Bouncing Light and Coloured Light. §c● Costs a lot§8  |  §7Default: §fOn
+option.SATURATION=§a●§r Colour Strength
+option.SATURATION.comment=Higher is more colourful, off is black and white. §a● Free§8  |  §7Default: §f100%
+option.WHITE_BALANCE.comment=Makes the colours of the picture colder or warmer. §a● Free§8  |  §7Default: §f◆
+option.CHROMATIC_ABERRATION=§a●§r Colour Fringes
+option.CHROMATIC_ABERRATION.comment=Fine coloured edges, as from an old lens. §a● Free§8  |  §7Default: §8Off

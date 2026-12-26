@@ -1,0 +1,336 @@
+#version 400 compatibility
+#extension GL_ARB_shader_image_load_store : enable
+#extension GL_ARB_cull_distance : enable
+#define GB_GRASS
+#define GB_TERRAIN
+#define PROGRAM_GBUFFERS_TERRAIN_CUTOUT
+#define WORLD_OVERWORLD
+#define STAGE_TESS_CONTROL
+#include "/lib/settings.glsl"
+#include "/lib/mood.glsl"
+uniform mat4 gbufferModelView;
+uniform mat4 gbufferProjection;
+uniform mat4 gbufferProjectionInverse;
+uniform vec3 cameraPosition;
+uniform ivec3 cameraPositionInt;
+uniform vec3 cameraPositionFract;
+uniform float frameTime;
+uniform float frameTimeCounter;
+uniform float rainStrength;
+uniform float thunderStrength;
+uniform int frameCounter;
+#define saturate(x) clamp(x, 0.0, 1.0)
+float maxOf(vec2 v) { return max(v.x, v.y); }
+float maxOf(vec3 v) { return max(v.x, max(v.y, v.z)); }
+float minOf(vec2 v) { return min(v.x, v.y); }
+float minOf(vec3 v) { return min(v.x, min(v.y, v.z)); }
+#if defined VOXY || defined DISTANT_HORIZONS
+#define FAR_TERRAIN
+#endif
+#ifndef VOXY_PATCH
+uniform sampler2D noisetex;
+#endif
+float noise2(vec2 x) {
+vec2 i = floor(x);
+vec2 f = fract(x);
+f = f * f * (3.0 - 2.0 * f);
+#ifdef VOXY_PATCH
+ivec2 p = ivec2(i);
+return mix(mix(texelFetch(noisetex, p & 255, 0).r, texelFetch(noisetex, (p + ivec2(1, 0)) & 255, 0).r, f.x),
+mix(texelFetch(noisetex, (p + ivec2(0, 1)) & 255, 0).r, texelFetch(noisetex, (p + ivec2(1, 1)) & 255, 0).r, f.x), f.y);
+#else
+vec4 g = textureGather(noisetex, (i + 1.0) / 256.0, 0);
+return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
+#endif
+}
+#define GROWS_NOT 0
+#define GROWS_NOWHERE 255
+#define GROWS_TURF 1
+#define GROWS_SHORT 2
+#define GROWS_TALL 3
+#define GROWS_TALL_TOP 4
+#define GROWS_SOFT 5
+#define GROWS_DOUBLE_TOP 7
+#define GROWS_WOODY 8
+#define GROWS_GRAIN 9
+#define GROWS_GREEN 10
+#define GROWS_CROWN 11
+#define GROWS_BLOSSOM 13
+#define GROWS_FERN 14
+#define GROWS_FERN_HIGH 15
+#define GROWS_FERN_TOP 16
+#define GROWS_FLOWER 20
+bool growsCrown(int k) { return k >= GROWS_CROWN && k <= GROWS_BLOSSOM; }
+bool growsTop(int k) { return k == GROWS_DOUBLE_TOP || k == GROWS_TALL_TOP || k == GROWS_FERN_TOP; }
+#if defined WORLD_OVERWORLD && defined GRASS_REACTS && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS
+#define GRASS_LIVING
+#endif
+const int GRASS_N = 512;
+const int GRASS_MASK = GRASS_N - 1;
+const float GRASS_CELLS = 10.0;
+const float GRASS_REACH = float(GRASS_N / 2) / GRASS_CELLS - 2.0;
+ivec2 grassCell(vec2 playerXZ) {
+return cameraPositionInt.xz * int(GRASS_CELLS) + ivec2(floor((cameraPositionFract.xz + playerXZ) * GRASS_CELLS));
+}
+#ifdef GRASS_LIVING
+#ifdef GRASS_WRITER
+layout(r32ui) uniform uimage2D bodyImg;
+#endif
+uniform sampler2D grassTex;
+bool grassNear(vec3 p) {
+if (max(abs(p.x), abs(p.z)) > GRASS_REACH - 1.0) return false;
+for (int k = 0; k < 9; k++) {
+ivec2 c = grassCell(p.xz + (vec2(float(k % 3), float(k / 3)) - 1.0) * 0.36) & GRASS_MASK;
+if (texelFetch(grassTex, c + ivec2(0, GRASS_N), 0).r > 0.003 || dot(abs(texelFetch(grassTex, c, 0)), vec4(1.0, 1.0, 0.1, 0.1)) > 0.004) return true;
+}
+return false;
+}
+#endif
+const vec2 WIND_DIR = vec2(0.946, 0.324);
+float gWindBack = 0.0;
+float windGust(vec2 xz) {
+vec2 gp = xz * 0.021 - WIND_DIR * (frameTimeCounter - gWindBack) * 0.085;
+float g = noise2(gp) * 0.65 + noise2(gp * 2.7 + 9.3) * 0.35;
+return 0.25 + 1.5 * g * g;
+}
+float windStorm() { return 1.0 + 1.3 * rainStrength + 1.2 * thunderStrength * rainStrength; }
+vec2 windWaveAt(vec2 q, float gust, float t) {
+float late = (noise2(vec2(q.x * 0.050 - t * 0.21, q.y * 0.085) + 31.0) - 0.5) * 7.5 + (noise2(vec2(q.x * 0.16 - t * 0.67, q.y * 0.21) + 7.0) - 0.5) * 2.0;
+float a = q.x * 0.80 - t * 3.40 + late, b = q.x * 1.28 + q.y * 0.46 - t * 4.90 + late * 1.5;
+float front = 0.5 + 0.5 * sin(a - 0.55 * sin(a));
+float press = 0.28 + 1.05 * front * sqrt(front) + 0.22 * (0.5 + 0.5 * sin(b));
+return vec2(gust * press, sin(a * 0.5 + late) * 0.6 + sin(b + 1.0) * 0.4);
+}
+vec2 windWave(vec2 xz) { return windWaveAt(vec2(dot(xz, WIND_DIR), dot(xz, vec2(-WIND_DIR.y, WIND_DIR.x))), windGust(xz), frameTimeCounter - gWindBack); }
+vec2 windWave2(vec2 xz, out vec2 before) {
+vec2 q = vec2(dot(xz, WIND_DIR), dot(xz, vec2(-WIND_DIR.y, WIND_DIR.x)));
+float gust = windGust(xz);
+before = windWaveAt(q, gust, frameTimeCounter - frameTime);
+return windWaveAt(q, gust, frameTimeCounter);
+}
+#if defined COLORED_LIGHT && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS
+#define VOXEL_LIGHT
+#endif
+const ivec3 VOX_SIZE = ivec3(192, 96, 192);
+vec3 voxelCoord(vec3 p) { return p + cameraPositionFract + vec3(VOX_SIZE / 2); }
+bool insideVoxels(vec3 c) { return all(greaterThanEqual(c, vec3(1.0))) && all(lessThan(c, vec3(VOX_SIZE - 1))); }
+const uint VOX_STANDS = 1u;
+const uint VOX_TINT = 2u;
+const uint VOX_LIGHT = 8u;
+uint voxelKind(uint v) { return v >> 28; }
+float voxelLevel(uint v) { return float((v >> 24) & 15u) / 15.0; }
+#if defined IRIS_FEATURE_CUSTOM_IMAGES && defined WORLD_OVERWORLD && (defined ROUND_CROWNS || defined SOFT_LAND || defined LEAVES_3D)
+#define SHAPES
+#endif
+const ivec3 SHAPE_SIZE = ivec3(384, 192, 384);
+const uint SHAPE_AIR = 0u, SHAPE_LEAF = 1u, SHAPE_LAND = 2u, SHAPE_BARK = 3u, SHAPE_HARD = 4u;
+const int SHAPE_DAYS = 5040;
+ivec3 shapeCell(ivec3 world) { return ((world % SHAPE_SIZE) + SHAPE_SIZE) % SHAPE_SIZE; }
+#if defined SHAPES && defined SHAPE_WRITER
+layout(r16ui) uniform writeonly uimage3D shapeImg;
+#endif
+#if defined SHAPES && (defined STAGE_VERTEX || defined STAGE_TESS_CONTROL)
+uniform usampler3D shapeTex;
+uint shapeAt(ivec3 world) {
+uint q = texelFetch(shapeTex, shapeCell(world), 0).r;
+return (uint(frameCounter % SHAPE_DAYS + SHAPE_DAYS) - (q >> 3)) % uint(SHAPE_DAYS) <= 2u ? q & 7u : SHAPE_AIR;
+}
+#endif
+uniform sampler2D gtexture;
+#if defined MC_GL_ARB_cull_distance || MC_GL_VERSION >= 450
+const bool BLADES = true;
+#else
+const bool BLADES = false;
+#endif
+const float LAWN = GRASS_DENSITY == 1 ? 44.0 : (GRASS_DENSITY == 2 ? 84.0 : 138.0);
+const float TUFT_LOW = 9.0, TUFT_HIGH = 12.0;
+const float LOD_FINE = 14.0, LOD_COARSE = 32.0, LOD_TUFT = 14.0;
+const float LAWN_FULL = GRASS_DENSITY == 3 ? 8.0 : 7.0;
+const float GRAIN = 9.0, GRAIN_FINE = 15.0;
+const float FLOWERS = 4.0, FRONDS = 1.7;
+const float CROWN = LEAVES_DENSITY == 1 ? 7.0 : (LEAVES_DENSITY == 2 ? 13.0 : 16.0);
+const float CROWN_FULL = 10.0, CROWN_FINE = 13.0;
+#ifndef FAR_TUFT
+#define FAR_TUFT 0.80
+#endif
+uniform vec3 relativeEyePosition;
+float lawnDistance(vec3 p) { return mix(length(p + relativeEyePosition), length(p), smoothstep(9.0, 16.0, length(relativeEyePosition))); }
+bool isBank(vec3 n, vec3 tint, vec3 across) {
+#ifdef SOFT_LAND
+return abs(n.y) < 0.1 && maxOf(abs(tint - vec3(tint.g))) > 0.02 && across.y > 0.30 * length(across);
+#else
+return false;
+#endif
+}
+int ribbonLines(int parts) { return parts == 4 ? 3 : 2; }
+uint packDir(vec3 v) { uvec3 q = uvec3(clamp(v, vec3(-1.0), vec3(1.0)) * 511.0 + 511.5); return q.x | q.y << 10 | q.z << 20; }
+vec3 unpackDir(uint p) { return (vec3(uvec3(p, p >> 10, p >> 20) & 1023u) - 511.0) / 511.0; }
+layout(vertices = 1) out;
+in vec4 sPlace[];
+in vec4 sMiddle[];
+flat in uvec4 sLook[];
+flat in uvec4 sWhat[];
+flat in vec4 sSprite[];
+vec3 sPos[3], sNormal0, sMid0;
+vec3 sRaw[3];
+vec4 sColor0;
+vec2 sLight0;
+int sKind0, sMaterial0;
+float sLightLevel0;
+void unwrap() {
+for (int i = 0; i < 3; i++) { sPos[i] = sPlace[i].xyz; sRaw[i] = (vec3(uvec3(sWhat[i].y, sWhat[i].y >> 8, sWhat[i].y >> 16) & 255u) - 128.0) / 64.0; }
+sColor0 = unpackUnorm4x8(sLook[0].x);
+sLight0 = unpackUnorm2x16(sLook[0].y);
+sNormal0 = unpackDir(sLook[0].z);
+sMid0 = sMiddle[0].xyz;
+sKind0 = int(sWhat[0].x & 255u);
+sMaterial0 = int(sWhat[0].x >> 8 & 255u);
+uint l = sWhat[0].x >> 16;
+sLightLevel0 = l == 0u ? -1.0 : float(l - 1u) / 15.0;
+}
+patch out vec4 pA[3];
+patch out uvec4 pB[3];
+patch out vec4 pUv01;
+patch out vec4 pUv2Gust;
+patch out vec4 pSprite;
+patch out vec4 pMidLevel;
+patch out uvec4 pMore;
+#ifdef VOXEL_LIGHT
+uniform usampler3D voxelTex;
+#endif
+float clearing(vec3 p) {
+#ifdef VOXEL_LIGHT
+vec3 v = voxelCoord(p);
+if (!insideVoxels(v)) return 1.0;
+uint q = texelFetch(voxelTex, ivec3(v), 0).r, k = voxelKind(q);
+if (k == VOX_STANDS) return voxelLevel(q) > 0.9 ? 0.0 : (voxelLevel(q) > 0.5 ? 0.20 : 0.46);
+if (k == VOX_LIGHT) return 0.46;
+if (k == VOX_TINT) return 0.40;
+#endif
+return 1.0;
+}
+uint beyondFace(vec3 mid, vec3 n) {
+#ifdef SHAPES
+return shapeAt(cameraPositionInt + ivec3(floor(mid + n + cameraPositionFract)));
+#else
+return SHAPE_HARD;
+#endif
+}
+float crownShare(float dist) { return min(pow(CROWN_FULL / max(dist, 1e-2), 1.15), 1.0) * (1.0 - smoothstep(LEAVES_DISTANCE * 0.72, LEAVES_DISTANCE, dist)); }
+bool isPicture(int kind) {
+if (kind == GROWS_TURF || kind == GROWS_NOT || (kind >= GROWS_SOFT && kind <= GROWS_WOODY)) return true;
+vec3 e = max(max(sRaw[0], sRaw[1]), sRaw[2]) - min(min(sRaw[0], sRaw[1]), sRaw[2]);
+if (growsCrown(kind)) return minOf(abs(sRaw[0])) > 0.49 && minOf(abs(sRaw[1])) > 0.49 && minOf(abs(sRaw[2])) > 0.49;
+if (e.y < 0.98 || e.y > 1.02) return false;
+if (kind == GROWS_GRAIN || kind == GROWS_GREEN) return min(e.x, e.z) < 0.01 && abs(max(e.x, e.z) - 1.0) < 0.02;
+return abs(e.x - 0.89) < 0.035 && abs(e.z - 0.89) < 0.035;
+}
+void main() {
+if ((sWhat[0].x & 255u) == uint(GROWS_NOWHERE) || (sWhat[1].x & 255u) == uint(GROWS_NOWHERE) || (sWhat[2].x & 255u) == uint(GROWS_NOWHERE)) {
+gl_TessLevelOuter[0] = gl_TessLevelOuter[1] = gl_TessLevelOuter[2] = gl_TessLevelOuter[3] = 0.0;
+gl_TessLevelInner[0] = gl_TessLevelInner[1] = 0.0;
+return;
+}
+unwrap();
+vec3 A = sPos[0], B = sPos[1], C = sPos[2], mid = (A + B + C) / 3.0;
+int kind = isPicture(sKind0) ? sKind0 : GROWS_NOT, blades = 0, parts = 3;
+vec3 across = cross(B - A, C - A);
+bool top = kind == GROWS_TURF && (sNormal0.y > 0.9 || isBank(sNormal0, sColor0.rgb, across));
+float dist = lawnDistance(mid), want = 0.0, touched = 0.0, level = sLightLevel0;
+bool crown = growsCrown(kind);
+float reach = crown ? LEAVES_DISTANCE : GRASS_DISTANCE;
+bool grows = kind != GROWS_NOT && dist < reach + 2.0, buried = false;
+if (crown) {
+uint beyond = beyondFace(sMid0, sNormal0);
+grows = grows && BLADES && beyond == SHAPE_AIR;
+buried = BLADES && beyond == SHAPE_LEAF && length(mid) > 3.0;
+}
+float room = grows ? (kind == GROWS_TURF ? 1.6 : 2.4) : 0.9;
+vec4 cm = gbufferProjection * (gbufferModelView * vec4(mid, 1.0));
+bool hidden = cm.w < -room || abs(cm.x) * gbufferProjectionInverse[0][0] > cm.w * gbufferProjectionInverse[0][0] + room * 1.5
+|| abs(cm.y) * gbufferProjectionInverse[1][1] > cm.w * gbufferProjectionInverse[1][1] + room * 1.5
+|| ((!grows || (kind == GROWS_TURF && !top)) && dot(across, A) > 0.0)
+|| (crown && dot(sNormal0, mid) > 0.55 * length(mid))
+|| buried;
+if (hidden) {
+gl_TessLevelOuter[0] = gl_TessLevelOuter[1] = gl_TessLevelOuter[2] = gl_TessLevelOuter[3] = 0.0;
+gl_TessLevelInner[0] = gl_TessLevelInner[1] = 0.0;
+return;
+}
+if (grows) {
+float fade = 1.0 - smoothstep(reach * 0.72, reach, dist);
+#ifdef GRASS_LIVING
+if (dist < GRASS_REACH && !crown) {
+vec3 foot = vec3(sMid0.x, kind == GROWS_TURF ? sMid0.y + 0.5 : sMid0.y - (growsTop(kind) ? 1.5 : 0.5), sMid0.z);
+touched = grassNear(foot) ? 1.0 : 0.0;
+}
+#endif
+if (BLADES && top) {
+want = LAWN * min(pow(LAWN_FULL / max(dist, 1e-2), 1.15), 1.0) * min(pow(26.0 / max(dist, 1e-2), 0.45), 1.0) * fade;
+level = dist < 48.0 ? mix(clearing(sMid0 + vec3(0.0, 1.0, 0.0)), 1.0, smoothstep(40.0, 48.0, dist)) : 1.0;
+want *= smoothstep(0.0, 0.19, level);
+parts = dist < LOD_FINE ? 4 : (dist < LOD_COARSE ? 2 : 1);
+} else if (BLADES && (kind == GROWS_SHORT || kind == GROWS_TALL)) {
+want = (kind == GROWS_TALL ? TUFT_HIGH : TUFT_LOW) * min(pow(LAWN_FULL / max(dist, 1e-2), 0.95), 1.0) * fade;
+parts = dist < LOD_TUFT ? 4 : 2;
+} else if (BLADES && (kind == GROWS_GRAIN || kind == GROWS_GREEN)) {
+want = GRAIN * min(pow(LAWN_FULL / max(dist, 1e-2), 0.90), 1.0) * fade;
+parts = dist < GRAIN_FINE ? 6 : 3;
+} else if (BLADES && kind >= GROWS_FLOWER) {
+want = FLOWERS * min(pow(LAWN_FULL * 1.4 / max(dist, 1e-2), 0.62), 1.0) * fade;
+parts = 3;
+} else if (BLADES && (kind == GROWS_FERN || kind == GROWS_FERN_HIGH)) {
+want = FRONDS * fade;
+parts = dist < LOD_TUFT ? 6 : 3;
+} else if (crown) {
+want = CROWN * crownShare(dist);
+parts = dist < CROWN_FINE ? 2 : 1;
+level = 0.45;
+#ifdef WAVING_LEAVES
+level = windWave(sMid0.xz + cameraPosition.xz).x * windStorm() * saturate(sLight0.y * 1.4 - 0.2) * WAVING_STRENGTH;
+#endif
+}
+blades = int(ceil(want));
+if (BLADES && !crown && kind >= GROWS_FLOWER) blades = (blades + 1) & ~1;
+}
+vec3 mean = vec3(0.0);
+if (blades > 0 || top) {
+vec2 mid2 = 0.5 * (sSprite[0].xy + sSprite[0].zw);
+if (crown) mean = textureLod(gtexture, mid2, 3.0).rgb;
+else if (kind == GROWS_TURF) mean = textureLod(gtexture, mid2, 4.0).rgb;
+else {
+vec4 sum = vec4(0.0, 0.0, 0.0, 1e-3);
+for (int k = 0; k < 9; k++) {
+vec4 q = textureLod(gtexture, mix(sSprite[0].xy, sSprite[0].zw, vec2(0.2 + 0.3 * float(k % 3), 0.25 + 0.25 * float(k / 3))), 0.0);
+sum += vec4(q.rgb * q.a, q.a);
+}
+mean = sum.a > 0.3 ? sum.rgb / sum.a : vec3(0.58);
+}
+}
+vec2 gust = vec2(0.0);
+#ifdef WAVING_LEAVES
+if (crown && blades > 0 && dist < 70.0) {
+vec2 was, now = windWave2(sMid0.xz + cameraPosition.xz, was);
+gust = (now - was) * (windStorm() * saturate(sLight0.y * 1.4 - 0.2) * WAVING_STRENGTH);
+}
+#endif
+vec3 units = uintBitsToFloat(uvec3(sWhat[0].w, sWhat[1].w, sWhat[2].w));
+float unit = maxOf(units);
+for (int i = 0; i < 3; i++) pB[i] = uvec4(sLook[i].xyw, packDir(unpackDir(sWhat[i].z) * (units[i] / unit)));
+pA[0] = vec4(A, unit); pA[1] = vec4(B, want); pA[2] = vec4(C, dist);
+pUv01 = vec4(sPlace[0].w, sMiddle[0].w, sPlace[1].w, sMiddle[1].w);
+pUv2Gust = vec4(sPlace[2].w, sMiddle[2].w, gust);
+pSprite = sSprite[0];
+pMidLevel = vec4(sMid0, level);
+pMore = uvec4(sLook[0].z, packUnorm4x8(vec4(mean, 0.0)), uint(sMaterial0) | uint(kind) << 8 | uint(blades) << 16 | uint(parts) << 24 | (touched > 0.5 ? 1u << 31 : 0u), 0u);
+int along = 1, lines = 1;
+if (blades > 0) {
+int each = parts + 1, R = ribbonLines(parts), rows = blades / (65 / each) + 1;
+if (R == 2 && blades > 1) rows = max(rows, 2);
+int row = (blades + rows) / rows;
+along = row * each - 1;
+lines = max(rows * R - 1, 2);
+} else if (touched > 0.0 && kind >= GROWS_SOFT && !crown) along = 7;
+gl_TessLevelOuter[0] = gl_TessLevelOuter[2] = gl_TessLevelInner[1] = float(lines);
+gl_TessLevelOuter[1] = gl_TessLevelOuter[3] = gl_TessLevelInner[0] = float(along);
+}

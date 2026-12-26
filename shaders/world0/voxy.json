@@ -1,0 +1,37 @@
+{
+    "version": 1,
+    "excludeLodsFromVanillaDepth": true,
+    "opaqueDrawBuffers": [1, 2, 3],
+    "translucentDrawBuffers": [8, 9],
+    "blending": { "-1": "off" },
+    "taaOffset": "{ int n = (frameCounter % 16) + 1; vec2 r = vec2(0.0); float f = 1.0; for (int k = n; k > 0; k /= 2) { f /= 2.0; r.x += f * float(k % 2); } f = 1.0; for (int k = n; k > 0; k /= 3) { f /= 3.0; r.y += f * float(k % 3); } return (r - 0.5) * 2.0 * jitterOn / vec2(viewWidth, viewHeight); }",
+    "uniforms": [
+        "gbufferProjectionInverse",
+        "gbufferModelViewInverse",
+        "cameraPosition",
+        "cameraPositionInt",
+        "cameraPositionFract",
+        "viewWidth",
+        "viewHeight",
+        "frameCounter",
+        "jitterOn",
+        "frameTimeCounter",
+        "rainStrength",
+        "thunderStrength",
+        "soak",
+        "puddleFill",
+        "snowCover",
+        "winterSnow",
+        "yearNow",
+        "climateHeat",
+        "climateRain",
+        "nearSea",
+        "stillNight",
+        "inSwamp"
+    ],
+    "samplers": {
+        "noisetex": "sampler2D",
+        "bluenoisetex": "sampler2D",
+        "waterTex": "sampler3D"
+    }
+}

@@ -1,0 +1,290 @@
+#version 400 compatibility
+#extension GL_ARB_shader_image_load_store : enable
+#define STAGE_VERTEX
+#define GB_PARTICLES
+#define PROGRAM_GBUFFERS_PARTICLES
+#define WORLD_OVERWORLD
+#include "/lib/settings.glsl"
+#include "/lib/mood.glsl"
+uniform mat4 gbufferModelViewInverse;
+uniform vec3 cameraPosition;
+uniform vec3 sunPosition;
+uniform vec3 moonPosition;
+uniform vec3 shadowLightPosition;
+uniform vec3 upPosition;
+uniform float viewWidth;
+uniform float viewHeight;
+uniform float frameTimeCounter;
+uniform float rainStrength;
+uniform float thunderStrength;
+uniform int frameCounter;
+uniform int worldTime;
+uniform int worldDay;
+uniform int moonPhase;
+uniform vec4 lightningBoltPosition;
+uniform float soak;
+uniform float snowStorm;
+uniform float dryStorm;
+uniform float cloudClock;
+uniform float winterSnow;
+uniform float inSwamp;
+uniform float inDesert;
+uniform float inOcean;
+uniform float inJungle;
+const float TAU = 6.28318530717959;
+#define saturate(x) clamp(x, 0.0, 1.0)
+float hash11(float p) {
+p = fract(p * 0.1031);
+p *= p + 33.33;
+p *= p + p;
+return fract(p);
+}
+const vec2 JITTER[16] = vec2[16](vec2(0.0, -0.166666667), vec2(-0.25, 0.166666667), vec2(0.25, -0.388888889), vec2(-0.375, -0.055555556), vec2(0.125, 0.277777778), vec2(-0.125, -0.277777778), vec2(0.375, 0.055555556), vec2(-0.4375, 0.388888889), vec2(0.0625, -0.462962963), vec2(-0.1875, -0.12962963), vec2(0.3125, 0.203703704), vec2(-0.3125, -0.351851852), vec2(0.1875, -0.018518519), vec2(-0.0625, 0.314814815), vec2(0.4375, -0.240740741), vec2(-0.46875, 0.092592593));
+vec2 jitterPixels(int frame) { return JITTER[frame & 15]; }
+vec2 taaJitterPixels() {
+#ifdef TAA
+return jitterPixels(frameCounter);
+#else
+return vec2(0.0);
+#endif
+}
+vec2 taaJitterNdc() { return taaJitterPixels() * 2.0 / vec2(viewWidth, viewHeight); }
+#if defined VOXY || defined DISTANT_HORIZONS
+#define FAR_TERRAIN
+#endif
+vec3 gSunDir;
+vec3 gMoonDir;
+vec3 gLightDir;
+vec3 gUpView;
+float gSunVis;
+float gMoonVis;
+float gDayFactor;
+float gMoonPhaseLit;
+float gTime;
+float gCloudTime;
+vec3 gShadeTint;
+float gGolden;
+vec3 gLate;
+vec3 gStrikePos;
+float gStrike;
+float gStrikeLand;
+vec2 gStrikeSeed;
+float strikeFlicker(float t, float seed) {
+float s = 0.0;
+float at = 0.0;
+for (int i = 0; i < 4; i++) {
+float h = hash11(seed * 1.37 + float(i) * 7.31);
+if (i == 0 || h > 0.36) {
+float dt = t - at;
+if (dt > 0.0) s += (i == 0 ? 1.0 : 0.30 + 0.70 * h) * exp(-dt * 13.0);
+}
+at += 0.07 + 0.17 * hash11(seed * 2.11 + float(i) * 3.17);
+}
+return min(s, 1.5);
+}
+void initStrike() {
+gStrike = 0.0;
+gStrikeLand = 0.0;
+gStrikePos = vec3(0.0, 400.0, 0.0);
+gStrikeSeed = vec2(0.0);
+#ifdef LIGHTNING_FLASHES
+float storm = thunderStrength * rainStrength;
+if (storm > 0.05) {
+const float PERIOD = 1.9;
+float k = floor(gTime / PERIOD);
+float r = hash11(k * 0.731 + 17.0);
+if (r < 0.60 * storm) {
+float t = gTime - k * PERIOD - hash11(k * 1.917 + 2.0) * 0.9;
+float az = TAU * hash11(k * 2.371 + 3.1);
+float dist = mix(220.0, 2400.0, pow(hash11(k * 4.133 + 0.7), 1.4));
+gStrike = strikeFlicker(t, k) * mix(0.45, 1.15, hash11(k * 5.71 + 1.0)) * storm;
+gStrikePos = vec3(cos(az) * dist, CLOUD_ALTITUDE + 45.0 + 70.0 * hash11(k * 6.13) - cameraPosition.y, sin(az) * dist);
+gStrikeSeed = vec2(fract(r * 37.0), step(0.45, hash11(k * 8.93 + 4.0)));
+}
+}
+#endif
+if (lightningBoltPosition.w > 0.5) {
+gStrike = max(gStrike, 0.75 + 0.45 * hash11(floor(gTime * 24.0)));
+gStrikePos = vec3(lightningBoltPosition.x, CLOUD_ALTITUDE + 25.0 - cameraPosition.y, lightningBoltPosition.z);
+gStrikeSeed = vec2(0.0);
+}
+gStrike *= LIGHTNING_BRIGHTNESS * mix(0.085, 1.0, gDayFactor);
+gStrikeLand = gStrike * (lightningBoltPosition.w > 0.5 ? 1.0 : mix(1.0, 0.30, gDayFactor));
+}
+vec3 gAirVis = vec3(46.0, 1.3, 0.92);
+vec2 gHazeLayer = vec2(40.0, 70.0);
+float dayHash(float d) { return fract(sin(d * 12.9898 + 4.1414) * 43758.5453); }
+vec3 airVisibilityNow() {
+float t = float(worldTime);
+float v = mix(14.0, 32.0, smoothstep(500.0, 4500.0, t));
+v = mix(v, 46.0, smoothstep(5500.0, 8500.0, t));
+v = mix(v, 17.0, smoothstep(9000.0, 12000.0, t));
+v = mix(v, 34.0, smoothstep(13000.0, 16000.0, t));
+v = mix(v, 14.0, smoothstep(21000.0, 23800.0, t));
+float k = mix(dayHash(float(worldDay) - 1.0), dayHash(float(worldDay)), smoothstep(0.0, 3000.0, t));
+#if AIR_DAY >= 0
+k = float(AIR_DAY) * 0.1;
+#endif
+v *= exp2(mix(-0.55, 1.0, sqrt(k)));
+float alpha = 1.3, albedo = 0.92;
+v *= 1.0 + 1.4 * soak * (1.0 - rainStrength);
+v *= mix(1.0, 0.55, inDesert); alpha = mix(alpha, 0.30, inDesert);
+v *= mix(1.0, 0.62, max(inJungle, inSwamp)); alpha = mix(alpha, 0.55, max(inJungle, inSwamp)); albedo = mix(albedo, 0.97, max(inJungle, inSwamp));
+v *= mix(1.0, 0.80, inOcean); alpha = mix(alpha, 0.70, inOcean); albedo = mix(albedo, 0.97, inOcean);
+v *= mix(1.0, 1.60, winterSnow); alpha = mix(alpha, 1.45, winterSnow);
+v = mix(v, max(v * mix(0.70, 0.50, thunderStrength), mix(14.0, 9.0, thunderStrength)), rainStrength * (1.0 - max(dryStorm, snowStorm)));
+alpha = mix(alpha, 0.35, rainStrength);
+albedo = mix(albedo, 0.97, rainStrength);
+return vec3(max(v, 1.5), alpha, albedo);
+}
+void initGlobals() {
+gSunDir = normalize(mat3(gbufferModelViewInverse) * sunPosition);
+gMoonDir = normalize(mat3(gbufferModelViewInverse) * moonPosition);
+gLightDir = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
+gUpView = normalize(upPosition);
+gSunVis = smoothstep(-0.015, 0.048, gSunDir.y);
+gMoonVis = smoothstep(-0.015, 0.075, gMoonDir.y);
+gDayFactor = smoothstep(-0.14, 0.10, gSunDir.y);
+float ph = abs(float(moonPhase) - 4.0) / 4.0;
+gMoonPhaseLit = mix(0.12, 1.0, ph * ph);
+gTime = frameTimeCounter;
+gCloudTime = cloudClock;
+float golden = smoothstep(-0.05, 0.02, gSunDir.y) * (1.0 - smoothstep(0.12, 0.40, gSunDir.y)) * (1.0 - 0.7 * rainStrength);
+gGolden = golden;
+#ifndef LATE_GOLD
+#define LATE_GOLD 1.0
+#endif
+gLate = mix(vec3(1.0), vec3(1.17, 0.970, 0.60), LATE_GOLD * smoothstep(0.01, 0.10, gSunDir.y) * (1.0 - smoothstep(0.20, 0.60, gSunDir.y)) * (1.0 - rainStrength));
+gShadeTint = mix(mix(vec3(1.0), vec3(0.89, 0.985, 1.13), 0.85 * gDayFactor * (1.0 - rainStrength)), vec3(0.60, 0.91, 1.21), 0.94 * golden);
+gAirVis = airVisibilityNow();
+{
+float t = float(worldTime);
+float stirred = smoothstep(500.0, 7000.0, t) * (1.0 - smoothstep(9000.0, 11800.0, t)) * step(t, 12000.0);
+stirred = max(stirred, rainStrength);
+gHazeLayer = vec2(mix(8.0, 60.0, stirred), mix(38.0, 80.0, stirred));
+}
+initStrike();
+}
+#ifndef SKY_GLOW_G
+#define SKY_GLOW_G 0.87
+#endif
+#ifndef SUN_SIDE
+#define SUN_SIDE 1.0
+#endif
+#ifndef SKY_MILK
+#define SKY_MILK 1.0
+#endif
+#if defined CLOUD_LOW_LAYER || defined CLOUD_OLD_CUMULUS
+#define CLOUD_FAIR_DECK
+#endif
+#ifndef CLOUD_MS_FADE
+#define CLOUD_MS_FADE 0.50
+#endif
+#ifndef CLOUD_MS_KEEP
+#define CLOUD_MS_KEEP 0.62
+#endif
+#ifndef CU_FULL
+#define CU_FULL 0.0
+#endif
+#ifndef CU_SLOPE
+#define CU_SLOPE 0.150
+#endif
+#ifndef CU_LUMP
+#define CU_LUMP 0.62
+#endif
+#ifndef CU_KNOB
+#define CU_KNOB 0.40
+#endif
+#ifndef CU_BITE
+#define CU_BITE 1.25
+#endif
+#ifndef CU_FIRM
+#define CU_FIRM 2.6
+#endif
+#ifndef CU_SUN
+#define CU_SUN 5.6
+#endif
+#ifndef CU_KEEP
+#define CU_KEEP 0.50
+#endif
+#ifndef CU_REACH
+#define CU_REACH 0.62
+#endif
+#ifndef CU_SKYFILL
+#define CU_SKYFILL 1.0
+#endif
+#ifndef CU_AGAINST
+#define CU_AGAINST 0.62
+#endif
+#ifndef CU_BAGS
+#define CU_BAGS 1.9
+#endif
+#ifndef CU_FOLD
+#define CU_FOLD 0.46
+#endif
+#ifndef CU_GROUND
+#define CU_GROUND 0.30
+#endif
+#ifndef CLOUD_LEAK
+#define CLOUD_LEAK 0.10
+#endif
+const int shadowMapResolution = 3072; // [1024 1536 2048 3072 4096 6144 8192]
+const float shadowDistance = 192.0; // [96.0 128.0 160.0 192.0 224.0 256.0 320.0 384.0 512.0]
+const float shadowDistanceRenderMul = 1.0;
+const float shadowIntervalSize = 2.0;
+const bool shadowHardwareFiltering = true;
+const float sunPathRotation = SUN_PATH_ROTATION;
+const float ambientOcclusionLevel = 1.0;
+const float eyeBrightnessHalflife = 4.0;
+const float wetnessHalflife = 160.0;
+const float drynessHalflife = 400.0;
+const float centerDepthHalflife = 1.2;
+#ifndef LAKE_CALM_BIG
+#define LAKE_CALM_BIG 0.55
+#endif
+#ifndef LAKE_CALM_SMALL
+#define LAKE_CALM_SMALL 0.18
+#endif
+#ifndef NIGHT_CALM
+#define NIGHT_CALM 0.30
+#endif
+#ifndef LAKE_CALM_MICRO
+#define LAKE_CALM_MICRO 0.3
+#endif
+#define MAT_DEFAULT 0
+#define MAT_PARTICLE 52
+#if defined WATER_RIPPLES && defined IRIS_FEATURE_CUSTOM_IMAGES && !defined WORLD_NETHER
+#define RIPPLES_ON
+#endif
+#ifdef RIPPLES_ON
+#ifdef RIPPLE_WRITER
+layout(rg32f) uniform image2D waterMarkImg;
+layout(rg32f) uniform image2D waterLevelImg;
+#endif
+#endif
+in vec4 mc_Entity;
+in vec2 mc_midTexCoord;
+in vec4 at_tangent;
+out vec2 vUv;
+out vec2 vLight;
+out vec4 vColor;
+out vec3 vNormal;
+out vec3 vPlayerPos;
+flat out int vMaterial;
+out vec2 vCorner;
+void main() {
+initGlobals();
+vUv = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
+vLight = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
+vLight = saturate((vLight - 1.0 / 32.0) * (32.0 / 30.0));
+vColor = gl_Color;
+vMaterial = MAT_DEFAULT;
+vMaterial = MAT_PARTICLE;
+vec3 viewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
+vPlayerPos = (gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz;
+gl_Position = gl_ProjectionMatrix * vec4(viewPos, 1.0);
+gl_Position.xy += taaJitterNdc() * gl_Position.w;
+vNormal = normalize(mat3(gbufferModelViewInverse) * (gl_NormalMatrix * gl_Normal));
+vNormal = vec3(0.0, 1.0, 0.0);
+{ int k = gl_VertexID & 3; vCorner = vec2(k < 2 ? 1.0 : 0.0, k == 0 || k == 3 ? 1.0 : 0.0); }
+}
