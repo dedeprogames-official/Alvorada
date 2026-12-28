@@ -191,13 +191,14 @@ vec3 farWorld(vec3 rd) {
 
 #include "/lib/hills.glsl"
 // ... and the ranges that stand behind it all
-// (The mountains stand before the clouds, although the clouds right overhead are nearer than they are. Tried the other way round: at the height of a summit there is always some cloud on the way, and
-// the ranges were cut off along a line)
-vec3 withHills(vec3 color, vec3 rd) {
+// (The mountains stand before the clouds, although the clouds right overhead are nearer than they are. Tried the other way round, twice: the ranges were cut off along a line, or one hardly saw them,
+// and the owner of the pack wants them as they are: it looks as far off as they are meant to be)
+// undo: what the picture is multiplied with afterwards as if it were sky (skyFilter), and what a mountain is not to get
+vec3 withHills(vec3 color, vec3 rd, vec3 undo) {
 #if defined FAR_HILLS && !defined FAR_TERRAIN && !defined NO_SKY_WORLD
     if (rd.y > HILLS_STEEP || rd.y < -0.16) return color;
     vec4 hills = farHills(rd, color);
-    return mix(color, hills.rgb, hills.a);
+    return mix(color, hills.rgb / max(undo, vec3(0.2)), hills.a);
 #else
     return color;
 #endif

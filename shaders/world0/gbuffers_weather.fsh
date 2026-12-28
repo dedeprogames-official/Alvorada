@@ -367,6 +367,7 @@ vec2 c1 = (ip + 1.0 + w3 / g1 + 0.5) / res;
 return g0.y * (g0.x * waterTap(vec3(c0.x, c0.y, z)) + g1.x * waterTap(vec3(c1.x, c0.y, z)))
 + g1.y * (g0.x * waterTap(vec3(c0.x, c1.y, z)) + g1.x * waterTap(vec3(c1.x, c1.y, z)));
 }
+float gWaterOpen = 1.0;
 WaterSurface waterSurface(vec2 xz, float t, float dist, float pixelAngle, float cosView) {
 WaterSurface w;
 w.slope = vec2(0.0);
@@ -375,10 +376,11 @@ w.variance = 0.0;
 float foot = dist * pixelAngle / max(cosView, 0.06);
 vec2 there = xz + vec2(cameraPositionInt.xz) - mod(vec2(cameraPositionInt.xz), WATER_WRAP);
 float gust = noise2(there / 170.0 + t * 0.004) * 0.6 + noise2(there / 53.0 + 5.0 - t * 0.006) * 0.4;
-float gale = 1.0 + 0.45 * rainStrength + 0.75 * thunderStrength * rainStrength;
-float ruffle = mix(smoothstep(0.42, 0.80, gust), 1.0, 0.7 * rainStrength);
-float calm = (1.0 - SEA_HERE) * (1.0 - rainStrength);
-float asleep = stillNight * (1.0 - rainStrength);
+float storm = rainStrength * gWaterOpen;
+float gale = 1.0 + 0.45 * storm + 0.75 * thunderStrength * storm;
+float ruffle = mix(smoothstep(0.42, 0.80, gust), 1.0, 0.7 * storm);
+float calm = (1.0 - SEA_HERE) * (1.0 - storm);
+float asleep = stillNight * (1.0 - storm);
 const float scales[5] = float[5](10.0, 4.0, 1.0, 0.3125, 0.078125);
 const float weights[5] = float[5](0.095, 0.240, 0.460, 0.400, 0.170);
 for (int i = 0; i < 5; i++) {
@@ -540,11 +542,26 @@ return exp2((skyLight - 1.0) * 15.0 * COVER_FALL) * smoothstep(0.0, 0.25, skyLig
 #ifndef LEAF_GLOW
 #define LEAF_GLOW 0.70
 #endif
+#ifndef CROWN_SUN
+#define CROWN_SUN 0.28
+#endif
 #ifndef NEEDLE_GLOW
 #define NEEDLE_GLOW 0.48
 #endif
 #ifndef BLADE_GLOW
 #define BLADE_GLOW 0.60
+#endif
+#ifndef AMID_WALL
+#define AMID_WALL 3.2
+#endif
+#ifndef LAVA_HOLD
+#define LAVA_HOLD 0.40
+#endif
+#ifndef LAVA_PALE
+#define LAVA_PALE 0.30
+#endif
+#ifndef AMID_LAMP
+#define AMID_LAMP 0.36
 #endif
 #if defined WATER_RIPPLES && defined IRIS_FEATURE_CUSTOM_IMAGES && !defined WORLD_NETHER
 #define RIPPLES_ON
@@ -641,7 +658,7 @@ vec3 rest = vPlayerPos;
 gBroad = broadWater(rest.xz);
 #endif
 WaterSurface w = waterSurface(waterCoord(rest), gTime, dist, pixelAngle, abs(V.y));
-float drops = rainStrength * (1.0 - snowStorm);
+float drops = rainStrength * (1.0 - snowStorm) * gWaterOpen;
 if (drops > 0.01 && vLight.y > 0.85) {
 float fadeR = 1.0 - smoothstep(24.0, 56.0, dist);
 if (fadeR > 0.0) w.slope += waterRainRipples(waterCoord(vPlayerPos), gTime) * drops * fadeR;

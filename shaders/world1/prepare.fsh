@@ -17,6 +17,11 @@ uniform vec3 cameraPosition;
 uniform ivec3 cameraPositionInt;
 uniform vec3 cameraPositionFract;
 vec3 eyePlace() { return vec3(((cameraPositionInt + 8192) & 16383) - 8192) + cameraPositionFract; }
+vec3 hourly(inout vec3 v, float cell) {
+vec3 k = round(v * 3600.0 / cell);
+v = k * cell / 3600.0;
+return mix(abs(k), vec3(4096.0), equal(k, vec3(0.0)));
+}
 uniform vec3 previousCameraPosition;
 uniform vec3 sunPosition;
 uniform vec3 moonPosition;
@@ -48,7 +53,12 @@ uniform float inSwamp;
 uniform float inDesert;
 uniform float inOcean;
 uniform float inJungle;
+#ifdef NO_SKY_WORLD
+const float inCave = 0.0;
+#else
 uniform float inCave;
+#endif
+#define rainSeen (rainStrength * (1.0 - inCave))
 const float PI = 3.14159265358979;
 const float TAU = 6.28318530717959;
 const float INV_PI = 0.31830988618379;
@@ -1001,7 +1011,7 @@ float high = length(L.xz), flat_ = max(high, 0.05), slope = max(L.y, 0.05) / fla
 vec2 way = L.xz / max(high, 1e-4);
 float u = dot(r, way), v = dot(r, vec2(-way.y, way.x)), from = max((base - CLOUD_CAM.y) / slope, 0.0), to = from + deep / slope;
 float lane = exp(-sqr(v / (mix(400.0, 380.0, late) * wide + 0.036 * late * max(u, 0.0)))) * smoothstep(from * 0.55 - 300.0, from * 0.95, u) * (1.0 - smoothstep(to, to * 1.35 + 200.0, u));
-return 0.01 * float(SUN_WINDOW) * mix(1.0, 1.7, late) * lane * gDayFactor * smoothstep(0.004, 0.05, high);
+return 0.01 * float(SUN_WINDOW) * mix(1.0, 1.7, late) * lane * gDayFactor * smoothstep(0.004, 0.05, high) * smoothstep(60.0, 420.0, base - CLOUD_CAM.y);
 }
 #endif
 vec2 cuDriftLow() { return CLOUD_CAM.xz + CLOUD_WIND.xz * gCloudTime; }
@@ -1084,6 +1094,7 @@ vec3 ambSide = shIrradiance(cl.skySH, normalize(vec3(-rd.x, 0.25, -rd.z))) * clo
 float noon = gDayFactor * (1.0 - gGolden);
 vec3 skyFill = mix(vec3(1.0), CU_SKYFILL * vec3(0.93, 1.0, 1.10), noon);
 int taps = clamp(lightSteps - 1, 3, 6);
+float within = 1.0 - smoothstep(30.0, 220.0, max(base - CLOUD_CAM.y, CLOUD_CAM.y - base - deep));
 float t = t0 + max((t0 + 500.0) * grow, least) * dither, rnd = dither;
 vec3 J = vec3(0.0);
 bool ask = true;
@@ -1091,6 +1102,7 @@ for (int i = 0; i < steps * 2; i++) {
 if (t >= t1) break;
 rnd = fract(rnd + 0.61803399);
 float px = t * pix, stride = max((t + 500.0) * grow, least);
+if (within > 0.0) stride = mix(stride, min(stride, 5.0 + 0.13 * t), within);
 vec3 p = rd * t;
 float alt = cloudAltitude(p), h = (alt - base) / deep;
 vec3 q = vec3(p.x + drift.x, alt, p.z + drift.y);
@@ -1098,6 +1110,10 @@ float map = cuMap(q.xz, p.xz, w, up);
 if (map <= -0.30) { t += max(stride, min((-map - 0.30) * 170.0 * size, stride * 2.5)) * (0.85 + 0.30 * rnd); continue; }
 float v = cuLoaf(map, h, deep, q, size), d = 0.0;
 if (v > 0.0) d = saturate(cuEaten(v, q, h, up, px) * mix(CU_FIRM * 0.7, CU_FIRM * 2.0, smoothstep(0.10, 0.60, h)) * mix(1.60, 0.743, CLOUD_SOFTNESS));
+if (within > 0.0 && t < 260.0 && v > -0.12) {
+float shred = textureLod(cloudDetailTex, (q + vec3(0.0, -gCloudTime * CLOUD_SPEED * 1.6, 0.0)) * (1.0 / 74.0), 0.0).r + 0.5 * textureLod(cloudDetailTex, q.zxy * (1.0 / 29.0), 0.0).g;
+d = mix(d, saturate(max(d, 0.10 * smoothstep(-0.12, 0.05, v)) * (2.6 * shred - 0.85)), within * (1.0 - smoothstep(90.0, 260.0, t)));
+}
 float crease = gCuCrease;
 float dt = stride * (0.62 + 0.76 * (1.0 - T));
 if (d > 0.003) {
@@ -1540,7 +1556,7 @@ if (c < cos(min(size * 1.45, 1.5))) return;
 vec2 q = skyPlane(d, dir, up, size);
 q.x /= flat_;
 if (dot(q, q) > 1.0) return;
-float a = turn_ + gTime * 0.0011, ca = cos(a), sa = sin(a);
+float a = turn_ + gTime * (6.2831853 / 3600.0), ca = cos(a), sa = sin(a);
 vec4 g = galaxyAt(vec2(ca * q.x - sa * q.y, sa * q.x + ca * q.y), kind, pixelRad() / (size * sqrt(flat_)));
 sky = sky * g.a + g.rgb * shine;
 }
@@ -1607,7 +1623,7 @@ return col * 0.85 + vec3(0.75, 0.85, 1.0) * exp(-sqr(r * size / max(0.0013, pixe
 vec3 pulsar(vec3 d, vec3 dir) {
 if (dot(d, dir) < 0.975) return vec3(0.0);
 vec2 q = skyPlane(d, dir, vec3(0.5, 1.0, 0.0), 1.0);
-float r = length(q), th = gTime * 1.9, px = max(0.0011, pixelRad() * 0.7);
+float r = length(q), th = gTime * (6.2831853 * 1089.0 / 3600.0), px = max(0.0011, pixelRad() * 0.7);
 vec2 ax = normalize(vec2(sin(0.45 * sin(th)) + 0.35, cos(0.45 * sin(th))));
 float along = dot(q, ax), across = abs(dot(q, vec2(-ax.y, ax.x)));
 float near_ = 0.5 + 0.5 * cos(th), beam = exp(-across / (0.0012 + 0.030 * abs(along))) * exp(-abs(along) / 0.065);
@@ -1701,7 +1717,7 @@ float rho = length(p);
 if (rho < DISC_IN || rho > DISC_OUT) return vec4(0.0);
 vec3 e1 = normalize(cross(DISC_N, vec3(0.3, 0.1, 1.0))), e2 = cross(DISC_N, e1);
 float phi = atan(dot(p, e2), dot(p, e1));
-const float PERIOD = 46.0;
+const float PERIOD = 45.0;
 float speed = 1.9 / (rho * sqrt(rho)), life = gTime / PERIOD, n = 0.0, w2 = 0.0;
 for (int k = 0; k < 2; k++) {
 float f = life + 0.5 * float(k), age = fract(f), w = 1.0 - abs(2.0 * age - 1.0), seed = floor(f) * 5.3 + float(k) * 31.0;
@@ -1790,7 +1806,7 @@ vec3 haze = mix(vec3(1.0, 0.36, 0.22), vec3(0.40, 0.50, 1.0), smoothstep(-0.10, 
 sky += haze * 0.55 * (1.0 - cover);
 if (cover <= 0.0) return;
 vec3 ax = normalize(cross(GIANT_AXIS, vec3(1.0, 0.0, 0.0))), ay = cross(GIANT_AXIS, ax), m = vec3(dot(n, ax), dot(n, GIANT_AXIS), dot(n, ay));
-vec2 uv = vec2(atan(m.z, m.x) / TAU + gTime * 0.0006 + 0.115, asin(clamp(m.y, -1.0, 1.0)) / PI + 0.5);
+vec2 uv = vec2(atan(m.z, m.x) / TAU + gTime * (2.0 / 3600.0) + 0.115, asin(clamp(m.y, -1.0, 1.0)) / PI + 0.5);
 vec4 tex = textureLod(endPlanetTex, uv, 0.0);
 if (fine) for (int i = 0; i < 3; i++) tex = mix(tex, textureLod(endPlanetTex, uv + vec2(i == 0 ? 0.0011 : -0.0011, i == 1 ? 0.0018 : -0.0018), 0.0), 1.0 / float(i + 2));
 vec3 paint = srgbToLinear(tex.rgb);
@@ -1810,7 +1826,7 @@ void brokenWorld(inout vec3 sky, vec3 rd, bool fine) {
 float c = dot(rd, BROKEN_DIR);
 if (c < cos(BROKEN_R * 3.0)) return;
 float D = 1.0 / sin(BROKEN_R);
-float a = 0.55 + 0.45 * sin(gTime * 0.021); vec3 ez = -BROKEN_DIR, ex = normalize(cross(vec3(0.15, 1.0, 0.1), ez)), ey = cross(ez, ex);
+float a = 0.55 + 0.45 * sin(gTime * (6.2831853 * 12.0 / 3600.0)); vec3 ez = -BROKEN_DIR, ex = normalize(cross(vec3(0.15, 1.0, 0.1), ez)), ey = cross(ez, ex);
 vec3 fx = ex * cos(a) + ez * sin(a), fz = -ex * sin(a) + ez * cos(a);
 mat3 M = mat3(fx, ey, fz);
 vec3 o = (-BROKEN_DIR * D) * M, v = rd * M, L = HOLE_DIR * M;
@@ -1877,18 +1893,20 @@ if (down < 0.03) return false;
 float H = cameraPosition.y - LEVEL;
 float t0 = max((H - THICK) / down, 2.0), t1 = min((H + THICK) / down, 900.0);
 if (t1 <= t0) return false;
-vec2 base = eyePlace().xz + vec2(0.55, 0.20) * mod(gTime, 7200.0);
+vec3 drift = vec3(0.55, 0.0, 0.20), rounds = hourly(drift, CELL);
+vec2 base = eyePlace().xz + drift.xz * mod(gTime, 3600.0);
 vec2 dir = rd.xz, pos = (base + dir * t0) / CELL, cell = floor(pos);
 vec2 inv = 1.0 / (abs(dir) + 1e-5), stp = vec2(dir.x < 0.0 ? -1.0 : 1.0, dir.y < 0.0 ? -1.0 : 1.0);
 vec2 side = (stp * (cell - pos) + stp * 0.5 + 0.5) * inv * CELL + t0;
 for (int i = 0; i < 32; i++) {
-vec3 h = hash33(vec3(cell, 17.0));
-if (h.x < 0.95 * smoothstep(0.48, 0.68, noise2(cell * 0.17 + 5.0))) {
-vec3 h2 = hash33(vec3(cell, 91.0));
+vec2 one = mod(cell, rounds.xz);
+vec3 h = hash33(vec3(one, 17.0));
+if (h.x < 0.95 * smoothstep(0.48, 0.68, noise2(one * 0.17 + 5.0))) {
+vec3 h2 = hash33(vec3(one, 91.0));
 float r = mix(0.8, 11.0, pow(h.y, 4.0));
 vec3 ctr = vec3((cell.x + 0.5 + (h2.x - 0.5) * 0.45) * CELL - base.x, (h2.z - 0.5) * (THICK * 1.7 - r) - H, (cell.y + 0.5 + (h2.y - 0.5) * 0.45) * CELL - base.y);
 vec3 a1 = normalize(h - 0.5 + 1e-3), a2 = normalize(cross(a1, h2 - 0.5 + 1e-3));
-float spin = gTime * (0.03 + 0.10 * h.z) + h2.x * 6.0; a2 = a2 * cos(spin) + cross(a1, a2) * sin(spin);
+float spin = gTime * (6.2831853 / 3600.0) * floor(17.0 + 57.0 * h.z) + h2.x * 6.0; a2 = a2 * cos(spin) + cross(a1, a2) * sin(spin);
 vec3 o = -ctr; float k1 = 0.35 + 0.9 * h2.y, k2 = 0.15 + 0.6 * h2.x;
 vec3 rs = rd + a1 * dot(rd, a1) * k1 + a2 * dot(rd, a2) * k2, os = o + a1 * dot(o, a1) * k1 + a2 * dot(o, a2) * k2;
 float A = dot(rs, rs), B = dot(rs, os), C = dot(os, os) - r * r, D = B * B - A * C;
@@ -2157,7 +2175,8 @@ vec2 h = vec2(cos(a), sin(a)), size = viewSize();
 float skyZ = min(worldFar() * 1.6, 50000.0), e = 0.0016, found = -1.0, rimD = 0.0, nothing = -1.0;
 float steep = atan(max(cameraPosition.y - 62.9, 4.0), far * 0.70);
 bool open = false, hit = false;
-for (int k = 0; k < 64; k++, e *= 1.10) {
+float grow = pow(clamp(steep * 1.3, 0.648, 1.5) / 0.0016, 1.0 / 63.0);
+for (int k = 0; k < 64; k++, e *= grow) {
 vec4 c = gbufferProjection * (gbufferModelView * vec4(h.x * cos(e), -sin(e), h.y * cos(e), 0.0));
 vec2 uv = c.xy / max(c.w, 1e-4) * 0.5 + 0.5;
 if (c.w <= 1e-3 || minOf(min(uv, 1.0 - uv)) < 0.004) continue;
@@ -2239,8 +2258,10 @@ if (dist > shadowDistance * 0.7) { D = dist * cos(e); crest = e; }
 }
 float edge = D > 0.0 ? cameraPosition.y + D * (tan(crest) - tan(E)) : -2000.0;
 bool had = prev.a > 0.5 && settled;
-if (!known) edge = had ? prev.r : -2000.0;
-else if (had) edge = prev.r < -1000.0 || edge < -1000.0 ? edge : mix(prev.r, edge, 1.0 - exp(-frameTime * 3.0));
+bool same = had && length((cameraPosition - previousCameraPosition).xz) < 160.0;
+float last = prev.r < -1000.0 ? prev.r : prev.r + dot((cameraPosition - previousCameraPosition).xz, l) * gLightDir.y / flatL;
+if (!known) edge = same ? last : -2000.0;
+else if (same) edge = last < -1000.0 || edge < -1000.0 ? edge : mix(last, edge, 1.0 - exp(-frameTime * 3.0));
 float farOn = 1.0;
 #ifdef FAR_TERRAIN
 {
@@ -2353,10 +2374,21 @@ direct *= mix(1.0, cs / 7.0, 0.90);
 vec3 skyUp = shIrradiance(stateEnvSH(), vec3(0.0, 1.0, 0.0));
 float W = max(luminance(direct + skyUp), 1e-5);
 float cloudEV = max(log2(max(luminance(directClear + skyUp), 1e-5) / W), 0.0);
-float meterEV = 0.0, lampLight = 0.0, patchy = 0.0;
+#ifndef AMID_FROM
+#define AMID_FROM 0.030
+#define AMID_TO 0.055
+#endif
+#ifndef AMID_KEEPS
+#define AMID_KEEPS 0.60
+#endif
+#ifndef AMID_METER
+#define AMID_METER 0.55
+#endif
+float meterEV = 0.0, lampLight = 0.0, patchy = 0.0, burnt = 0.0;
 #ifndef NO_SKY_WORLD
 {
 vec2 size = viewSize();
+float was = prev.a > 0.5 && settled ? saturate(prev.a * 2.0 - 2.0) : 0.0;
 float lsum = 0.0, wsum = 0.0, qsum = 0.0, lid = 2.0 / max(stateFetch(STATE_EXPOSURE).r, 0.25);
 for (int j = 0; j < ROUNDS(9); j++) {
 for (int i = 0; i < 14; i++) {
@@ -2368,12 +2400,18 @@ lsum += w * log2(max(luminance(h.rgb), 1e-6));
 wsum += w;
 qsum += w * sqr(min(luminance(h.rgb), lid));
 }
+for (int k = 0; k < 3; k++) {
+vec2 o = k == 0 ? vec2(0.0) : (k == 1 ? vec2(-0.27, 0.23) : vec2(0.25, -0.26));
+vec4 b = texelFetch(colortex5, ivec2((uv + o * 0.84 / vec2(14.0, 9.0)) * size), 0);
+if (b.a > 0.8) burnt += smoothstep(0.35, 1.0, maxOf(b.rgb) / (lid * mix(1.0, AMID_KEEPS, was)));
+}
 }
 }
 if (wsum > 0.0) {
 float rho = lsum / wsum - log2(W);
 meterEV = clamp(-2.9 - rho, -1.0, 1.2) * 0.5 * gDayFactor * (1.0 - 0.3 * rainStrength);
 meterEV += clamp(-3.6 - rho, 0.0, 1.6) * 0.62 * (1.0 - gDayFactor);
+burnt /= 14.0 * 9.0 * 3.0;
 lampLight = sqrt(qsum / wsum);
 patchy = smoothstep(0.45, 1.25, log2(max(lampLight, 1e-6)) - lsum / wsum);
 }
@@ -2388,7 +2426,7 @@ W *= mix(mix(0.62, 0.32, inCave), 1.0, open * open);
 float bl = float(eyeBrightnessSmooth.x) / 240.0;
 float bd = (1.0 - bl) * 15.0;
 float bc = 1.0 / (1.0 + bd * bd * 0.55);
-W += (bc * bc * 2.6 + bc * 0.55 + bl * bl * 0.085) * step(0.01, bl) * 0.62 * BLOCKLIGHT_BRIGHTNESS;
+W += (bc * bc * 2.6 + bc * 0.55 + bl * bl * 0.085) * smoothstep(0.0, 1.0 / 15.0, bl) * 0.62 * BLOCKLIGHT_BRIGHTNESS;
 #ifndef EXP_SLOPE
 #define EXP_SLOPE 0.30
 #endif
@@ -2407,11 +2445,18 @@ W += (bc * bc * 2.6 + bc * 0.55 + bl * bl * 0.085) * step(0.01, bl) * 0.62 * BLO
 #ifndef EXP_C
 #define EXP_C 1.11
 #endif
+float amid = 0.0;
+#ifndef NO_SKY_WORLD
+if (prev.a > 0.5 && settled) {
+amid = saturate(prev.a * 2.0 - 2.0) + min(frameTime, 0.05) * (1.6 * smoothstep(AMID_FROM, AMID_TO, burnt) - 0.6 * (1.0 - smoothstep(0.3 * AMID_FROM, 0.7 * AMID_FROM, burnt)));
+amid = clamp(amid, 0.0, 1.0 - gDayFactor * max(smoothstep(0.0, 0.35, open), 1.0 - smoothstep(0.30, 0.60, bl)));
+}
+#endif
 const float LW0 = -4.322;
 float lw = log2(W);
 float le = EXP_C - EXP_SLOPE * max(lw, LW0) - 0.395 * min(lw - LW0, 0.0);
 le += meterEV * open * open;
-le += NIGHT_OPEN * (1.0 + 0.9 * rainStrength) * (1.0 - gDayFactor);
+le += NIGHT_OPEN * (1.0 + 0.9 * rainSeen) * (1.0 - gDayFactor);
 #ifndef NO_SKY_WORLD
 le += 0.30 * smoothstep(-0.22, -0.08, gSunDir.y) * (1.0 - smoothstep(-0.01, 0.09, gSunDir.y)) * (1.0 - rainStrength);
 #endif
@@ -2424,17 +2469,20 @@ float target = clamp(exp2(le) * exp2(CLOUD_EYE * cloudEV * (1.0 - rainStrength))
 #ifndef NO_SKY_WORLD
 if (lampLight > 1e-6) {
 float hall = (1.0 - open * open) * (1.0 - inCave) * (1.0 - smoothstep(0.15, 0.60, bl));
-float byNight = clamp(pow(NIGHT_METER * (1.0 + 0.85 * rainStrength) / (lampLight * target), 0.80), 0.30, 1.0), byDay = clamp(pow(DAY_METER * mix(1.0, 0.74, rainStrength * (1.0 - snowStorm)) * mix(1.0, mix(2.10, 0.74, patchy), hall) / (lampLight * target), mix(0.70, 0.85, hall)), mix(0.66, 0.20, hall), mix(1.0, 1.32, hall));
+float byNight = clamp(pow(NIGHT_METER * mix(1.0, AMID_METER, amid) * (1.0 + 0.85 * rainSeen) / (lampLight * target), 0.80), 0.30, 1.0), byDay = clamp(pow(DAY_METER * mix(1.0, 0.74, rainSeen * (1.0 - snowStorm)) * mix(1.0, mix(2.10, 0.74, patchy), hall) / (lampLight * target), mix(0.70, 0.85, hall)), mix(0.66, 0.20, hall), mix(1.0, 1.32, hall));
 target *= mix(byNight, byDay, gDayFactor);
 }
 #endif
 target *= 0.37;
-target *= mix(1.0, mix(mix(0.54, 0.46, thunderStrength), 0.62, snowStorm), rainStrength * mix(0.12, 1.0, gDayFactor));
+target *= mix(1.0, mix(mix(0.54, 0.46, thunderStrength), 0.62, snowStorm), rainSeen * mix(0.12, 1.0, gDayFactor));
 if (isEyeInWater == 1) target *= 1.12;
+#ifndef AUTO_EXPOSURE
+target = 2.0;
+#endif
 float speed = target < prev.r ? 2.2 : 1.1;
 bool warm = prev.a > 0.5 && prev.r > 0.0 && settled;
 float e = warm ? creep(prev.r, mix(prev.r, target, 1.0 - exp(-frameTime * speed))) : target;
-atlasOut = vec4(e, W, prev.a > 0.5 ? min(age + 1.0, 1000.0) : 0.0, 1.0);
+atlasOut = vec4(e, W, prev.a > 0.5 ? min(age + 1.0, 1000.0) : 0.0, 1.0 + 0.5 * amid);
 return;
 }
 v = settled && prev.a > 0.5 ? mix(prev.rgb, v, 0.25) : v;

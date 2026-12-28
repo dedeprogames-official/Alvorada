@@ -10,6 +10,14 @@
 */
 uniform int currentRenderedItemId;
 
+// How much of it glows: what gives light in the hand (the same numbers as in heldLightColor) shines where its picture is a flame or a lamp
+float heldEmission(vec3 srgb) {
+    int id = currentRenderedItemId;
+    if (id < 10021 || id > 10057) return 0.0;
+    int like = id == 10021 ? MAT_TORCH : (id == 10024 ? MAT_SOUL : (id == 10025 ? MAT_REDSTONE : (id == 10034 ? MAT_COPPER_FIRE : (id == 10054 ? MAT_MAGMA : (id >= 10056 ? MAT_GLOW_PARTIAL : (id >= 10050 ? MAT_GLOW_FULL : -1))))));
+    return like < 0 ? 0.0 : matEmission(like, srgb, -1.0);
+}
+
 // n: turned here, srgb: the colour of the picture, sp: smoothness and reflectance. Returns the material, or -1: nothing special
 int heldMaterial(sampler2D pic, vec2 uv, vec4 sprite, vec3 wp, vec3 T, vec3 B, inout vec3 n, inout vec3 srgb, out vec2 sp) {
     int id = currentRenderedItemId;

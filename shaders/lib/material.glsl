@@ -158,7 +158,8 @@ float matEmission(int m, vec3 albedo, float lightLevel) {
     if (m == MAT_ORE)    return smoothstep(0.24, 0.55, sat) * smoothstep(0.25, 0.75, mx) * 0.40;
 #endif
     // unknown block that emits light (mods): bright, saturated texels glow
-    if (lightLevel > 0.3 && m == MAT_DEFAULT)
+    // (and the berries of the cave vines)
+    if (lightLevel > 0.3 && (m == MAT_DEFAULT || m == MAT_VINE))
         return lightLevel * smoothstep(0.5, 0.95, mx) * 0.8;
     return 0.0;
 }

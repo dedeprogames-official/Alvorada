@@ -137,6 +137,7 @@ float hellHaze(vec3 w) {
 // One kind of particle on a drifting lattice. v: drift (blocks/s), cell: size of a cell, share: how many cells hold one
 // Returns the summed brightness of the specks (x: core and halo, y: random hue of the brightest, z: coverage)
 vec3 hellSpecks(vec3 rd, float dist, float pixelAngle, vec3 v, float cell, float share, float size0, float trail, float wander, float reach, float seed) {
+    vec3 hour = hourly(v, cell);
     vec3 base = eyePlace() - v * mod(gTime, 3600.0);
     vec3 pos = base / cell, c0 = floor(pos);
     vec3 inv = 1.0 / (abs(rd) + 1e-5);
@@ -148,9 +149,9 @@ vec3 hellSpecks(vec3 rd, float dist, float pixelAngle, vec3 v, float cell, float
     float vt2 = max(dot(vt, vt), 1e-6);
     float best = 0.0;
     for (int i = 0; i < 26; i++) {
-        vec3 h = hash33(c0 + seed);
+        vec3 one = mod(c0, hour), h = hash33(one + seed);
         if (h.x < share) {
-            vec3 h2 = hash33(c0 + seed + 61.0);
+            vec3 h2 = hash33(one + seed + 61.0);
             float t = gTime * (0.7 + 1.1 * h.y) + h.z * 90.0;
             vec3 c = (c0 + 0.5) * cell + (h2 - 0.5) * cell * 0.55 + vec3(sin(t) + 0.5 * sin(t * 2.7 + 1.0), 0.5 * sin(t * 1.6 + 2.0), cos(t * 0.9) + 0.5 * sin(t * 2.2)) * wander;
             vec3 rel = c - base;

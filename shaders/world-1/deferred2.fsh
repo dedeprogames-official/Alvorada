@@ -596,11 +596,26 @@ return exp2((skyLight - 1.0) * 15.0 * COVER_FALL) * smoothstep(0.0, 0.25, skyLig
 #ifndef LEAF_GLOW
 #define LEAF_GLOW 0.70
 #endif
+#ifndef CROWN_SUN
+#define CROWN_SUN 0.28
+#endif
 #ifndef NEEDLE_GLOW
 #define NEEDLE_GLOW 0.48
 #endif
 #ifndef BLADE_GLOW
 #define BLADE_GLOW 0.60
+#endif
+#ifndef AMID_WALL
+#define AMID_WALL 3.2
+#endif
+#ifndef LAVA_HOLD
+#define LAVA_HOLD 0.40
+#endif
+#ifndef LAVA_PALE
+#define LAVA_PALE 0.30
+#endif
+#ifndef AMID_LAMP
+#define AMID_LAMP 0.36
 #endif
 #define TRACER
 #if defined TRACED_LIGHT && defined INDIRECT_LIGHT && AO_QUALITY > 0 && defined VOXEL_LIGHT && !defined NO_SKY_WORLD
@@ -663,11 +678,13 @@ else T *= voxelTint(v);
 }
 return -1.0;
 }
+vec3 gLampOnFace = vec3(0.0);
 vec3 lightOnFace(vec3 hit, vec3 face, Around a) {
 float NoL = dot(face, gLightDir);
 vec3 E = a.up * (0.60 + 0.26 * face.y) + a.sun * 0.035;
 if (NoL > 0.0) E += a.sun * sampleShadowSimple(hit).rgb * (NoL * cloudShadow(hit, gLightDir));
-return E + voxelLight(hit + face * 0.5) * 0.9;
+gLampOnFace = voxelLight(hit + face * 0.5) * 0.9;
+return E + gLampOnFace;
 }
 vec3 tracedLight(vec3 p, vec3 D, Around a, float open) {
 vec3 face, T;
@@ -680,7 +697,7 @@ lit = leaf * (a.up * 0.40 + a.sun * sampleShadowSimple(at).rgb * (0.30 * cloudSh
 }
 if (t < 0.0) return lit + T * lightFromAfar(D, a, open);
 vec3 c = voxelLeafColor(v);
-return lit + T * c * (voxelIsLeaf(v) ? a.up : lightOnFace(p + D * t + face * 0.08, face, a));
+return lit + T * c * (voxelIsLeaf(v) ? a.up : lightOnFace(p + D * t + face * 0.08, face, a)) * (INDIRECT_STRENGTH / 1.75);
 }
 vec3 tracedFill(vec3 p, vec3 n, vec3 xi, float open) {
 Around a = aroundNow();

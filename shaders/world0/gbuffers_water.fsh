@@ -48,7 +48,12 @@ uniform float inSwamp;
 uniform float inDesert;
 uniform float inOcean;
 uniform float inJungle;
+#ifdef NO_SKY_WORLD
+const float inCave = 0.0;
+#else
 uniform float inCave;
+#endif
+#define rainSeen (rainStrength * (1.0 - inCave))
 const float PI = 3.14159265358979;
 const float TAU = 6.28318530717959;
 #define saturate(x) clamp(x, 0.0, 1.0)
@@ -307,6 +312,7 @@ const int STATE_EXPOSURE = 7;
 vec3 stateFetch(int i) {
 return texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(i, 0), 0).rgb;
 }
+float amidLamps() { return saturate(texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(STATE_EXPOSURE, 0), 0).a * 2.0 - 2.0); }
 SH1 stateSkySH() {
 #ifdef NO_SKY_WORLD
 return SH1(stateFetch(STATE_ENV_SH), stateFetch(STATE_ENV_SH + 1), stateFetch(STATE_ENV_SH + 2), stateFetch(STATE_ENV_SH + 3));
@@ -511,7 +517,7 @@ float zPerMetre = 0.5 * SHADOW_Z_SCALE * abs(shadowProjection[2][2]);
 float uvPerMetre = 0.5 * abs(shadowProjection[0][0]) / f;
 float tanTheta = min(slope / max(abs(NoL), 0.05), 4.0);
 float rot = noise.x * TAU;
-float searchWorld = clamp(0.30 * SHADOW_SOFTNESS + texel * 1.5, texel * 2.0, 1.2);
+float searchWorld = clamp(0.30 * SHADOW_SOFTNESS * mix(1.0, 3.0, rainStrength) + texel * 1.5, texel * 2.0, mix(1.2, 2.1, rainStrength));
 float blk = 0.0;
 float blkN = 0.0;
 vec2 leaf = vec2(0.0);
@@ -648,6 +654,7 @@ vec2 c1 = (ip + 1.0 + w3 / g1 + 0.5) / res;
 return g0.y * (g0.x * waterTap(vec3(c0.x, c0.y, z)) + g1.x * waterTap(vec3(c1.x, c0.y, z)))
 + g1.y * (g0.x * waterTap(vec3(c0.x, c1.y, z)) + g1.x * waterTap(vec3(c1.x, c1.y, z)));
 }
+float gWaterOpen = 1.0;
 WaterSurface waterSurface(vec2 xz, float t, float dist, float pixelAngle, float cosView) {
 WaterSurface w;
 w.slope = vec2(0.0);
@@ -656,10 +663,11 @@ w.variance = 0.0;
 float foot = dist * pixelAngle / max(cosView, 0.06);
 vec2 there = xz + vec2(cameraPositionInt.xz) - mod(vec2(cameraPositionInt.xz), WATER_WRAP);
 float gust = noise2(there / 170.0 + t * 0.004) * 0.6 + noise2(there / 53.0 + 5.0 - t * 0.006) * 0.4;
-float gale = 1.0 + 0.45 * rainStrength + 0.75 * thunderStrength * rainStrength;
-float ruffle = mix(smoothstep(0.42, 0.80, gust), 1.0, 0.7 * rainStrength);
-float calm = (1.0 - SEA_HERE) * (1.0 - rainStrength);
-float asleep = stillNight * (1.0 - rainStrength);
+float storm = rainStrength * gWaterOpen;
+float gale = 1.0 + 0.45 * storm + 0.75 * thunderStrength * storm;
+float ruffle = mix(smoothstep(0.42, 0.80, gust), 1.0, 0.7 * storm);
+float calm = (1.0 - SEA_HERE) * (1.0 - storm);
+float asleep = stillNight * (1.0 - storm);
 const float scales[5] = float[5](10.0, 4.0, 1.0, 0.3125, 0.078125);
 const float weights[5] = float[5](0.095, 0.240, 0.460, 0.400, 0.170);
 for (int i = 0; i < 5; i++) {
@@ -820,7 +828,7 @@ if (m == MAT_UNLIT) return 1.0;
 #ifdef GLOWING_ORES
 if (m == MAT_ORE) return smoothstep(0.24, 0.55, sat) * smoothstep(0.25, 0.75, mx) * 0.40;
 #endif
-if (lightLevel > 0.3 && m == MAT_DEFAULT)
+if (lightLevel > 0.3 && (m == MAT_DEFAULT || m == MAT_VINE))
 return lightLevel * smoothstep(0.5, 0.95, mx) * 0.8;
 return 0.0;
 }
@@ -878,7 +886,7 @@ vec3 heldLightColor(int id) {
 if (id == 10024) return vec3(0.20, 0.85, 1.00);
 if (id == 10025) return vec3(1.00, 0.12, 0.04);
 if (id == 10034) return vec3(0.30, 1.00, 0.34);
-if (id == 10050) return vec3(0.70, 0.95, 1.00);
+if (id == 10050 || id == 10057) return vec3(0.70, 0.95, 1.00);
 if (id == 10051) return vec3(0.55, 1.00, 0.45);
 if (id == 10052) return vec3(1.00, 0.62, 0.92);
 if (id == 10054) return vec3(1.00, 0.36, 0.08);
@@ -1039,11 +1047,26 @@ return lc * PI * NoL * D * Vis * F;
 #ifndef LEAF_GLOW
 #define LEAF_GLOW 0.70
 #endif
+#ifndef CROWN_SUN
+#define CROWN_SUN 0.28
+#endif
 #ifndef NEEDLE_GLOW
 #define NEEDLE_GLOW 0.48
 #endif
 #ifndef BLADE_GLOW
 #define BLADE_GLOW 0.60
+#endif
+#ifndef AMID_WALL
+#define AMID_WALL 3.2
+#endif
+#ifndef LAVA_HOLD
+#define LAVA_HOLD 0.40
+#endif
+#ifndef LAVA_PALE
+#define LAVA_PALE 0.30
+#endif
+#ifndef AMID_LAMP
+#define AMID_LAMP 0.36
 #endif
 float gLampShare = 0.0;
 #if DEBUG_VIEW > 0
@@ -1100,6 +1123,7 @@ if (tuft) lambert *= mix(1.0, 0.30, smoothstep(-0.10, 0.80, dot(-s.view, L)));
 vec3 direct = lc * vis * lambert;
 vec3 transmitted = vec3(0.0);
 float against = s.material == MAT_LEAVES || s.material == MAT_VINE ? CROWN_SHAPE * smoothstep(0.10, 0.72, dot(-s.view, L)) * (1.0 - smoothstep(0.36, 0.78, L.y)) : 0.0;
+if (s.material == MAT_LEAVES || s.material == MAT_VINE) direct *= 1.0 + CROWN_SUN * mix(0.35, 1.0, smoothstep(16.0, 64.0, length(s.pos))) * (1.0 - against) * gDayFactor * (1.0 - rainStrength);
 #ifdef SUBSURFACE_SCATTERING
 if (s.sss > 0.0) {
 bool crownLeaf = s.material == MAT_LEAVES;
@@ -1139,7 +1163,9 @@ ambN *= mix(vec3(1.0), s.albedo / max(luminance(s.albedo), 1e-3), 0.40);
 if (s.sss > 0.0) ambN = mix(ambN, fillUp * ambientGain, 0.45 * s.sss);
 if (s.material == MAT_LEAVES || s.material == MAT_VINE) ambN *= 1.0 + mix(0.42, 0.18, gDayFactor) * (1.0 - smoothstep(0.10, 0.45, luminance(s.albedo)));
 ambN *= 1.0 - 0.42 * against;
+#ifndef NO_SKY_WORLD
 if (s.material == MAT_LEAVES && !s.traced) ambN *= mix(0.46, 1.10, smoothstep(0.62, 1.0, s.skyLight));
+#endif
 bool snowy = s.material == MAT_SNOW;
 vec3 aoColor = multiBounceAO(snowy ? pow(s.ao, 1.7) : s.ao, diffAlbedo * (snowy ? 0.45 : 1.0));
 #ifdef NO_SKY_WORLD
@@ -1185,14 +1211,14 @@ vec3 heldHue = blockLightHued(hl, vec3(1.0), 0.0);
 block += heldHue * facing * mix(vec3(1.0), aoColor, 0.5);
 }
 #endif
-block *= mix(1.35, 1.0 + 5.5 * rainStrength, gDayFactor);
+block *= mix(1.35, 1.0 + 5.5 * rainSeen, gDayFactor);
 float dayHere = s.skyLight;
 #ifndef NO_SKY_WORLD
 if (s.traced) dayHere *= mix(0.40, 1.0, smoothstep(0.03, 0.50, luminance(s.indirect) / max(luminance(fillUp), 1e-5)));
 #endif
 block *= 1.0 + mix(2.4, 0.35, inCave) * gDayFactor * (1.0 - smoothstep(0.12, 0.86, dayHere));
 block *= mix(1.0, 0.22, gDayFactor * smoothstep(0.02, 0.30, gSunDir.y) * (1.0 - rainStrength) * sqr(dayHere));
-block /= 1.0 + maxOf(block) * stateFetch(STATE_EXPOSURE).r * (1.0 / 8.0);
+block /= 1.0 + maxOf(block) * stateFetch(STATE_EXPOSURE).r * mix(1.0 / 8.0, 1.0 / AMID_WALL, amidLamps());
 if (s.material == MAT_LAVA) block = vec3(0.0);
 block *= 1.0 - 0.9 * s.emission;
 vec3 minLight = vec3(0.60, 0.72, 1.0) * 0.0042 * MIN_LIGHT * aoColor;
@@ -1204,6 +1230,10 @@ float facing = saturate(dot(N, sd / max(sr, 1.0)) * 0.8 + 0.2);
 ambient += STRIKE_COLOR * gStrikeLand * skyVis * aoColor * (0.16 + 2.4 * facing / (1.0 + sqr(sr / 330.0)));
 }
 vec3 bounced = s.traced ? vec3(0.0) : s.indirect * INDIRECT_STRENGTH * mix(1.0, s.ao, 0.5);
+#ifndef NO_SKY_WORLD
+float lavaDay = smoothstep(0.15, 0.45, gDayFactor);
+if (s.material == MAT_LAVA) diffAlbedo *= mix(1.0, LAVA_PALE, lavaDay);
+#endif
 vec3 color = diffAlbedo * (direct + ambient + block + minLight + bounced) + transmitted;
 #if DEBUG_VIEW > 0
 gDbgDirect = direct + transmitted / max(diffAlbedo, vec3(0.02));
@@ -1247,6 +1277,11 @@ if (s.emission > 0.0) {
 vec3 e = s.albedo * (0.6 + 0.4 * s.albedo / max(maxOf(s.albedo), 1e-3));
 float gain = min(6.5, 5.5 / max(stateFetch(STATE_EXPOSURE).r, 0.25));
 gain /= 1.0 + (s.material == MAT_GLOW_FULL || s.material == MAT_GLOW_PARTIAL ? 2.6 : 0.5) * luminance(s.albedo);
+float held = mix(1.0, AMID_LAMP, amidLamps());
+#ifndef NO_SKY_WORLD
+if (s.material == MAT_LAVA) held = min(held, mix(1.0, LAVA_HOLD, lavaDay));
+#endif
+gain *= held;
 color += e * s.emission * gain * EMISSIVE_STRENGTH;
 }
 return color;
@@ -1290,6 +1325,7 @@ const int SHORE_PAGES = 3;
 uniform sampler2D shoreTexA;
 uniform sampler2D foamTex;
 const float FOAM_SLOPE = 8.0;
+vec4 shoreTexel(vec2 xz) { return texelFetch(shoreTexA, clamp(ivec2(floor(xz + cameraPositionFract.xz)) + SHORE_N / 2, ivec2(0), ivec2(SHORE_N - 1)), 0); }
 vec4 shorePage(vec2 xz, int page) {
 vec2 p = clamp((xz + cameraPositionFract.xz) / float(SHORE_N) + 0.5, 0.5 / float(SHORE_N), 1.0 - 0.5 / float(SHORE_N));
 return textureLod(shoreTexA, vec2(p.x, (p.y + float(page)) / float(SHORE_PAGES)), 0.0);
@@ -1335,6 +1371,27 @@ slope = lump.yz * f.y * (1.0 - smoothstep(0.03, 0.20, foot));
 }
 return cover * f.z;
 }
+#endif
+#if defined WORLD_OVERWORLD && defined COLORED_LIGHT && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS && !defined VOXY_PATCH
+uniform sampler2D lavaTex;
+float rainRoof(vec3 p) {
+if (max(abs(p.x), abs(p.z)) > 92.0) return 0.0;
+ivec2 w = cameraPositionInt.xz + ivec2(floor(p.xz + cameraPositionFract.xz));
+vec2 r = texelFetch(lavaTex, (w + 30720000) % 192, 0).ba;
+return r.y > 0.5 && r.x > p.y + cameraPosition.y + 1.5 ? 1.0 - smoothstep(78.0, 92.0, max(abs(p.x), abs(p.z))) : 0.0;
+}
+float rainRoofSoft(vec3 p) {
+vec2 q = p.xz + cameraPositionFract.xz - 0.5, f = fract(q);
+float sum = 0.0;
+for (int k = 0; k < 16; k++) {
+vec2 o = vec2(float(k & 3), float(k >> 2)) - 1.0 - f, w = max(2.0 - abs(o), 0.0);
+sum += w.x * w.y * rainRoof(p + vec3(o.x, 0.0, o.y));
+}
+return sum / 16.0;
+}
+#else
+float rainRoof(vec3 p) { return 0.0; }
+float rainRoofSoft(vec3 p) { return 0.0; }
 #endif
 in vec2 vUv;
 in vec2 vLight;
@@ -1406,13 +1463,17 @@ else T *= voxelTint(v);
 }
 return -1.0;
 }
+vec3 gLampOnFace = vec3(0.0);
 vec3 lightOnFace(vec3 hit, vec3 face, Around a) {
 float NoL = dot(face, gLightDir);
 vec3 E = a.up * (0.60 + 0.26 * face.y) + a.sun * 0.035;
 if (NoL > 0.0) E += a.sun * sampleShadowSimple(hit).rgb * (NoL * cloudShadow(hit, gLightDir));
-return E + voxelLight(hit + face * 0.5) * 0.9;
+gLampOnFace = voxelLight(hit + face * 0.5) * 0.9;
+return E + gLampOnFace;
 }
+float gMirrorLamp = 0.0;
 vec4 tracedMirror(vec3 p, vec3 D) {
+gMirrorLamp = 0.0;
 float share = tracedShare(p);
 if (share <= 0.0) return vec4(0.0);
 vec3 face, T;
@@ -1428,6 +1489,8 @@ vec3 L;
 if (voxelKind(v) == VOX_LIGHT) L = voxelColor(v) * voxelLevel(v) * min(5.0, mix(4.0, 1.4, gDayFactor) / max(stateFetch(STATE_EXPOSURE).r, 0.25));
 else if (voxelIsLeaf(v)) L = c * a.up * 1.3;
 else L = c * lightOnFace(hit, face, a);
+if (voxelKind(v) == VOX_LIGHT) gMirrorLamp = 1.0;
+else if (!voxelIsLeaf(v)) gMirrorLamp = saturate(luminance(c * gLampOnFace) / max(luminance(L), 1e-9));
 return vec4(T * L, share * tracedShare(hit));
 }
 #endif
@@ -1478,20 +1541,21 @@ t += stepLen;
 return vec3(0.0);
 }
 vec3 reflectionMiss(vec3 P, vec3 Rw) {
-vec3 Rv = worldDirToView(Rw);
-vec3 env = envSample(normalize(vec3(Rw.x, max(Rw.y, -0.02), Rw.z)));
+vec3 Rv = worldDirToView(Rw), onScreen = vec3(0.0);
+float share = 0.0;
 if (Rv.z < -1e-4) {
 vec4 c = gbufferProjection * vec4(Rv, 0.0);
 vec2 vp = c.xy / c.w * 0.5 + 0.5 + taaJitterNdc() * 0.5;
 if (vp.y > 0.0 && vp.y < 1.0) {
 vec2 q = vec2(clamp(vp.x, 0.004, 0.996), vp.y);
 float dv = sceneDepth1uv(q);
-vec3 onScreen = min(textureLod(SSR_SCENE, q, 0.0).rgb, vec3(24.0));
-if (dv >= SKY_DEPTH) return mix(env, onScreen, edgeFade(vp));
-if (linearDepth(dv) > -P.z) return mix(env, onScreen, 1.0 - smoothstep(0.10, 0.70, abs(vp.x - q.x)));
+if (dv >= SKY_DEPTH) share = edgeFade(vp);
+else if (linearDepth(dv) > -P.z) share = 1.0 - smoothstep(0.10, 0.70, abs(vp.x - q.x));
+if (share > 0.0) onScreen = min(textureLod(SSR_SCENE, q, 0.0).rgb, vec3(24.0));
+if (share >= 1.0) return onScreen;
 }
 }
-return env;
+return mix(envSample(normalize(vec3(Rw.x, max(Rw.y, -0.02), Rw.z))), onScreen, share);
 }
 float gReflLamp = 0.0;
 vec3 reflectionColor(vec3 P, vec3 Rw, float skyOcc, vec3 around, float dither, int steps) {
@@ -1502,7 +1566,7 @@ vec3 hit = traceScreen(P, worldDirToView(Rw), dither, steps);
 if (hit.z < 0.98) {
 vec4 blocks = tracedMirror(viewToPlayer(P), Rw);
 miss = mix(miss, blocks.rgb, blocks.a);
-gReflLamp = mix(gReflLamp, 1.0 - gDayFactor, blocks.a);
+gReflLamp = mix(gReflLamp, gMirrorLamp * (1.0 - gDayFactor), blocks.a);
 }
 #endif
 if (hit.z > 0.0) {
@@ -1545,7 +1609,7 @@ float dist = length(vPlayerPos);
 vec3 V = -vPlayerPos / max(dist, 1e-4);
 if (vMaterial == MAT_WATER || vMaterial == MAT_WATER_PANE) {
 #if defined GB_WATER && defined SHORE_ON
-if (vFlow.z < 0.04 * noise2(shoreWorld(vPlayerPos.xz) * 9.0)) discard;
+if (vFlow.z < 0.04 * noise2(shoreWorld(vPlayerPos.xz) * 9.0) && shoreTexel(vPlayerPos.xz).b < 0.0) discard;
 #endif
 if (!gl_FrontFacing) N = -N;
 vec3 Nw = N;
@@ -1557,6 +1621,7 @@ vec3 rest = vPlayerPos - vShift;
 #ifdef SHORE_ON
 gBroad = broadWater(rest.xz);
 #endif
+if (rainStrength > 0.01) gWaterOpen = smoothstep(0.35, 0.80, vLight.y) * (1.0 - rainRoofSoft(vPlayerPos));
 WaterSurface w = waterSurface(waterCoord(rest), gTime, dist, pixelAngle, abs(V.y));
 #if defined GB_WATER && defined RIPPLES_ON
 if (max(abs(vPlayerPos.x), abs(vPlayerPos.z)) < RIPPLE_REACH) {
@@ -1569,7 +1634,7 @@ w.slope = w.slope * mix(1.0, 0.25, owned) + stir;
 w.variance *= mix(1.0, 0.3, owned);
 }
 #endif
-float drops = rainStrength * (1.0 - snowStorm);
+float drops = rainStrength * (1.0 - snowStorm) * gWaterOpen;
 if (drops > 0.01 && vLight.y > 0.85) {
 float fadeR = 1.0 - smoothstep(24.0, 56.0, dist);
 if (fadeR > 0.0) w.slope += waterRainRipples(waterCoord(vPlayerPos), gTime) * drops * fadeR;

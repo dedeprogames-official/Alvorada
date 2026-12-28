@@ -93,13 +93,15 @@ float walk(vec3 p, vec3 D, int steps, bool lamps, out vec3 face, out uint v, out
     return -1.0;
 }
 // the light that falls on a face of a block out there (irradiance / pi)
+vec3 gLampOnFace = vec3(0.0);          // the part of it that comes from lamps
 vec3 lightOnFace(vec3 hit, vec3 face, Around a) {
     float NoL = dot(face, gLightDir);
     // (its share of the sky, and of what all the others throw back: between pale walls the light goes to and fro many times before it is spent)
     vec3 E = a.up * (0.60 + 0.26 * face.y) + a.sun * 0.035;
     if (NoL > 0.0) E += a.sun * sampleShadowSimple(hit).rgb * (NoL * cloudShadow(hit, gLightDir));          // (in the colours of the window it came through)
     // (and the lamps near it: the flood knows how much of their light there is in the air)
-    return E + voxelLight(hit + face * 0.5) * 0.9;
+    gLampOnFace = voxelLight(hit + face * 0.5) * 0.9;
+    return E + gLampOnFace;
 }
 
 // The light that comes in along a ray (radiance)
@@ -115,7 +117,7 @@ vec3 tracedLight(vec3 p, vec3 D, Around a, float open) {
     }
     if (t < 0.0) return lit + T * lightFromAfar(D, a, open);
     vec3 c = voxelLeafColor(v);
-    return lit + T * c * (voxelIsLeaf(v) ? a.up : lightOnFace(p + D * t + face * 0.08, face, a));
+    return lit + T * c * (voxelIsLeaf(v) ? a.up : lightOnFace(p + D * t + face * 0.08, face, a)) * (INDIRECT_STRENGTH / 1.75);
 }
 
 // The light a matt surface gathers (irradiance / pi)
@@ -137,7 +139,9 @@ vec3 tracedFill(vec3 p, vec3 n, vec3 xi, float open) {
     knows every block, its colour and its light; the texture is lost, but a pane of glass, a wet road or a wave are no good mirrors either.
     rgb: radiance, a: how much of the view the blocks take (the rest is open sky, which others know better)
 */
+float gMirrorLamp = 0.0;               // how much of what it has found is lamplight
 vec4 tracedMirror(vec3 p, vec3 D) {
+    gMirrorLamp = 0.0;
     float share = tracedShare(p);
     if (share <= 0.0) return vec4(0.0);
     vec3 face, T;
@@ -154,6 +158,8 @@ vec4 tracedMirror(vec3 p, vec3 D) {
     if (voxelKind(v) == VOX_LIGHT) L = voxelColor(v) * voxelLevel(v) * min(5.0, mix(4.0, 1.4, gDayFactor) / max(stateFetch(STATE_EXPOSURE).r, 0.25));          // (by day a candle is no match for the sky beside it. Any brighter, and a pool in a hall had orange grit on it: one ray in twenty meets the flame)
     else if (voxelIsLeaf(v)) L = c * a.up * 1.3;
     else L = c * lightOnFace(hit, face, a);
+    if (voxelKind(v) == VOX_LIGHT) gMirrorLamp = 1.0;
+    else if (!voxelIsLeaf(v)) gMirrorLamp = saturate(luminance(c * gLampOnFace) / max(luminance(L), 1e-9));
     return vec4(T * L, share * tracedShare(hit));
 }
 #endif

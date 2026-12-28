@@ -20,6 +20,7 @@
              water, land takes them away and they only slowly close again behind it
         a  depth of the water, smoothed
      2  r  depth of the water, as it is    g, b  1 where a boat floats, and around it (as it is, smoothed in time)
+        a  1 nothing is known of this place: it goes on like the one before it
 
     Everything else is a pure function of that chart and of time, so the geometry of the water, its shading, its foam and
     the wet sand all tell the same story.
@@ -318,7 +319,7 @@ vec3 surfMove(vec3 p, float sky, float t, out vec3 normal, out vec4 foam, out ve
     wave = 0.0;
     Shore s = shoreAt(p.xz);
     if (s.size <= 0.0 || s.d > 36.0) return vec3(0.0);
-    float leave = surfLeave(p, sky);
+    float leave = surfLeave(p, sky) * (1.0 - smoothstep(27.0, 36.0, s.d));             // (they rise out of the sea by and by. Cut off at the last block, every crest drew a step along the coast)
     if (leave <= 0.002) return vec3(0.0);
     vec3 share = swellShare();
     float H = surfTall(s.size) * leave, c = surfSpeed(s.d), far_ = smoothstep(3.0, 7.0, s.d);
@@ -425,6 +426,8 @@ vec3 surfMove(vec3 p, float sky, float t, out vec3 normal, out vec4 foam, out ve
     ahead += slide;
     float into = dot(ahead, land), room = max(s.d, 0.0) + mix(-0.04, 9.0, s.beach);           // (no wave goes through a wall)
     ahead -= land * max(into - room, 0.0);
+    // (nor is the rim of the sheet drawn off the shore by the water that runs back: only the top of the water moves, its sides stay, and beside a step a slit opened there to the floor)
+    ahead += land * max(-0.02 - dot(ahead, land), 0.0) * (1.0 - smoothstep(0.35, 1.1, s.d));
     float bed = (1.0 - smoothstep(0.55, 1.15, d)) * s.beach * smoothstep(0.0, 0.10, X);
     if (bed > 0.0) {
         // on land it lies on the sand, and tapers off towards its edge
@@ -432,6 +435,7 @@ vec3 surfMove(vec3 p, float sky, float t, out vec3 normal, out vec4 foam, out ve
         up = mix(up, SAND + film, bed);
         flow.z = mix(9.0, X + d, step(d, 0.6));
     }
+    up = max(up, -max(s.depth - 0.12, 0.0));          // (the hollow before a wave does not go down through the floor of the shallows)
     return vec3(ahead.x, up, ahead.y);
 }
 // How finely the surface has to be cut here.  x: 1 where a crest is near or the water runs up the sand .. 0 where it lies
@@ -490,14 +494,18 @@ float sprayNoise(vec3 p) {
     return mix(noise2(p.xz + i * vec2(37.0, 17.0)), noise2(p.xz + (i + 1.0) * vec2(37.0, 17.0)), f);
 }
 // What a wall throws up, seen along rd up to tEnd blocks: rgb light, a how much it hides. sun, sky: the light that falls on it
+#ifdef SPRAY_SHADOW
+vec4 fogShadow(vec3 p, out float waterDepth);          // (lib/shafts.glsl)
+#endif
+const float SPRAY_TOP = 9.0 * max(SHORE_WAVE_HEIGHT, 1.0);         // (blocks above the sea: higher waves, higher spray)
 vec4 wallSpray(vec3 rd, float tEnd, vec3 sun, vec3 sky, float t, float dither) {
     // (it lives in a slab of air above the sea: find where the ray crosses that, and stop at once if it never comes near a wall)
     float lvl = 62.9 - cameraPosition.y;
     float ta = 0.25, tb = min(tEnd, 56.0);
     if (abs(rd.y) > 1e-4) {
-        float a = (lvl - 0.4) / rd.y, b = (lvl + 9.0) / rd.y;
+        float a = (lvl - 0.4) / rd.y, b = (lvl + SPRAY_TOP) / rd.y;
         ta = max(ta, min(a, b)); tb = min(tb, max(a, b));
-    } else if (lvl > 0.4 || lvl < -9.0) return vec4(0.0);
+    } else if (lvl > 0.4 || lvl < -SPRAY_TOP) return vec4(0.0);
     if (tb <= ta) return vec4(0.0);
     if (!surfNear()) return vec4(0.0);
     vec3 S = vec3(0.0); float T = 1.0;
@@ -553,7 +561,13 @@ vec4 wallSpray(vec3 rd, float tEnd, vec3 sun, vec3 sky, float t, float dither) {
         float sigma = dens * 2.4, Ts = exp(-sigma * dt);
         // water in drops is white: it throws back what falls on it, most of it forward
         float fwd = 0.45 + 0.9 * pow(saturate(dot(rd, gLightDir) * 0.5 + 0.5), 6.0);
+#ifdef SPRAY_SHADOW
+        // (in the shade of the cliff it is grey, and in that of a cloud)
+        float under;
+        vec3 lit = sun * fogShadow(p, under).rgb * (cloudShadow(p, gLightDir) * fwd * 0.62) + sky * 0.85;
+#else
         vec3 lit = sun * fwd * 0.62 + sky * 0.85;
+#endif
         S += T * lit * (1.0 - Ts);
         T *= Ts;
         if (T < 0.02) break;

@@ -17,6 +17,7 @@ uniform vec3 upPosition;
 uniform float viewWidth;
 uniform float viewHeight;
 uniform float aspectRatio;
+uniform float near;
 uniform float far;
 uniform float frameTimeCounter;
 uniform float rainStrength;
@@ -40,12 +41,18 @@ uniform float inSwamp;
 uniform float inDesert;
 uniform float inOcean;
 uniform float inJungle;
+#ifdef NO_SKY_WORLD
+const float inCave = 0.0;
+#else
 uniform float inCave;
+#endif
+#define rainSeen (rainStrength * (1.0 - inCave))
 const float TAU = 6.28318530717959;
 #define saturate(x) clamp(x, 0.0, 1.0)
 float sqr(float x) { return x * x; }
 vec2 sqr(vec2 x) { return x * x; }
 vec3 sqr(vec3 x) { return x * x; }
+float pow4(float x) { x *= x; return x * x; }
 float maxOf(vec2 v) { return max(v.x, v.y); }
 float maxOf(vec3 v) { return max(v.x, max(v.y, v.z)); }
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -122,16 +129,20 @@ const float SKY_DEPTH = 1.0;
 float worldFar() { return far; }
 #define sceneDepth0(p) gameDepth0(p)
 #endif
-float worldEdgeFade(vec3 p) {
+float worldEdgeFade(vec3 p, bool water) {
 float d = length(p.xz), r = d / worldFar();
 #ifdef FAR_TERRAIN
 return smoothstep(0.90, 0.99, r);
 #else
 float down = smoothstep(0.05, 0.30, -p.y / max(d, 1.0));
-float sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+float sea = 0.0;
+#ifndef NO_SKY_WORLD
+if (water) sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+#endif
 return smoothstep(mix(mix(1.03, 0.90, down), 0.62, sea), mix(1.08, 0.99, max(down, sea)), r);
 #endif
 }
+float worldEdgeFade(vec3 p) { return worldEdgeFade(p, false); }
 vec3 projectAndDivide(mat4 m, vec3 p) {
 vec4 h = m * vec4(p, 1.0);
 return h.xyz / h.w;
@@ -275,12 +286,26 @@ vec3 stateFetch(int i);
 #ifndef SKY_MILK
 #define SKY_MILK 1.0
 #endif
+struct SH1 { vec3 c0; vec3 c1; vec3 c2; vec3 c3; };
+vec3 shIrradiance(SH1 sh, vec3 n) {
+vec3 e = sh.c0 * 0.282095 + (sh.c1 * n.y + sh.c2 * n.z + sh.c3 * n.x) * (0.488603 * 2.0 / 3.0);
+return max(e, vec3(0.0));
+}
+const int STATE_ENV_SH = 0;
 const int STATE_LIGHT = 4;
+const int STATE_SKY_SH = 12;
 const int STATE_LENS = 16;
 const int STATE_GLARE = 10;
 const int STATE_EXPOSURE = 7;
 vec3 stateFetch(int i) {
 return texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(i, 0), 0).rgb;
+}
+SH1 stateSkySH() {
+#ifdef NO_SKY_WORLD
+return SH1(stateFetch(STATE_ENV_SH), stateFetch(STATE_ENV_SH + 1), stateFetch(STATE_ENV_SH + 2), stateFetch(STATE_ENV_SH + 3));
+#else
+return SH1(stateFetch(STATE_SKY_SH), stateFetch(STATE_SKY_SH + 1), stateFetch(STATE_SKY_SH + 2), stateFetch(STATE_SKY_SH + 3));
+#endif
 }
 #ifndef VOXY_PATCH
 uniform sampler2D noisetex;
@@ -297,6 +322,19 @@ mix(texelFetch(noisetex, (p + ivec2(0, 1)) & 255, 0).r, texelFetch(noisetex, (p 
 #else
 vec4 g = textureGather(noisetex, (i + 1.0) / 256.0, 0);
 return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
+#endif
+}
+vec2 noise2v(vec2 x) {
+vec2 i = floor(x);
+vec2 f = fract(x);
+f = f * f * (3.0 - 2.0 * f);
+#ifdef VOXY_PATCH
+ivec2 p = ivec2(i);
+return mix(mix(texelFetch(noisetex, p & 255, 0).gb, texelFetch(noisetex, (p + ivec2(1, 0)) & 255, 0).gb, f.x),
+mix(texelFetch(noisetex, (p + ivec2(0, 1)) & 255, 0).gb, texelFetch(noisetex, (p + ivec2(1, 1)) & 255, 0).gb, f.x), f.y);
+#else
+vec4 g = textureGather(noisetex, (i + 1.0) / 256.0, 1), b = textureGather(noisetex, (i + 1.0) / 256.0, 2);
+return mix(mix(vec2(g.w, b.w), vec2(g.z, b.z), f.x), mix(vec2(g.x, b.x), vec2(g.y, b.y), f.x), f.y);
 #endif
 }
 vec4 blueNoise(vec2 fragCoord) {
@@ -471,6 +509,204 @@ float rad = mix(0.055, 0.13, size * size), streak = now * 0.012 / cell;
 d.y = max(abs(d.y) - streak * 0.5, 0.0);
 return exp(-dot(d, d) / (rad * rad)) * mix(0.35, 1.0, size) / (1.0 + streak * 0.6 / rad);
 }
+uniform float frost;
+float powderGrain(vec3 p) {
+return noise2(p.xz + p.y * vec2(0.71, -0.53)) * 0.6 + noise2(p.zy * 2.3 + p.x * vec2(-0.47, 0.82) + 17.0) * 0.4;
+}
+vec3 powderLight(vec3 rd) {
+float sky = float(eyeBrightnessSmooth.y) / 240.0, lamp = float(eyeBrightnessSmooth.x) / 240.0;
+vec3 day = mix(vec3(0.66, 0.74, 0.86), vec3(0.82, 0.70, 0.62), gGolden);
+vec3 c = mix(vec3(0.030, 0.045, 0.085), day, gDayFactor) * sky * sqrt(sky) * (1.0 - 0.35 * rainStrength)
++ vec3(0.62, 0.40, 0.20) * lamp * lamp;
+c *= (0.70 + 0.42 * smoothstep(-0.8, 0.9, rd.y)) * mix(vec3(0.82, 0.92, 1.08), vec3(1.0), smoothstep(-0.3, 0.8, rd.y));
+c += vec3(0.09, 0.08, 0.07) * pow4(saturate(dot(rd, gSunDir))) * sky * gDayFactor;
+return max(c, vec3(0.004, 0.005, 0.008));
+}
+vec3 powderSnow(vec3 color, vec3 rd, float dist, bool hand, vec2 uv) {
+vec3 light = powderLight(rd);
+vec3 eye = fract(cameraPosition / 64.0) * 64.0;
+vec3 col = light;
+const vec3 reach = vec3(1.30, 0.62, 0.26), fine = vec3(3.6, 7.0, 15.0), deep = vec3(0.16, 0.20, 0.15);
+for (int i = 0; i < 3; i++) {
+float n = powderGrain((eye + rd * reach[i]) * fine[i] + vec3(0.0, float(i) * 7.3, 0.0));
+float lump = smoothstep(0.46, 0.80, n), pit = 1.0 - smoothstep(0.18, 0.46, n);
+col *= 1.0 + deep[i] * (0.75 * lump - 0.85 * pit);
+}
+vec3 g = (eye + rd * 0.34) * 150.0;
+float glint = smoothstep(0.86, 0.93, noise2(g.xz + g.y * vec2(1.37, 0.91))) * smoothstep(0.70, 0.90, noise2(g.zy * 0.7 + gTime * 0.9 + g.x));
+col += light * glint * 0.42;
+float through = hand ? 0.62 : exp(-max(dist, 0.0) * 2.6);
+col = mix(col, color * vec3(0.74, 0.86, 1.04) + light * 0.22, through * 0.85);
+if (frost > 0.003) {
+vec2 q = (uv - 0.5) * vec2(aspectRatio, 1.0);
+float r = length(q / vec2(aspectRatio, 1.0) * 2.0);
+float clump = noise2(q * 11.0 + 5.0) * 0.6 + noise2(q * 27.0 + 19.0) * 0.4;
+float ice = smoothstep(0.0, 0.42, r - (1.38 - 0.60 * frost) + 0.62 * (clump - 0.5));
+if (ice > 0.0) {
+vec2 g = q * 190.0 + (noise2v(q * 60.0) - 0.5) * 3.0;
+float grain = noise2(g), spark = smoothstep(0.80, 0.95, noise2(g * 0.47 + 31.0)) * smoothstep(0.55, 0.85, noise2(q * 40.0 + gTime * 0.2));
+vec3 crust = light * (0.98 + 0.30 * smoothstep(0.35, 0.75, clump) + 0.22 * (grain - 0.5) + 0.45 * spark) * vec3(0.93, 0.97, 1.05);
+col = mix(col, crust, saturate(ice * (0.55 + 0.45 * smoothstep(0.30, 0.70, grain))) * (0.55 + 0.40 * frost));
+}
+}
+return col;
+}
+vec3 lavaInside(vec3 color, vec3 rd, float dist, bool hand, vec2 uv) {
+vec3 eye = fract(cameraPosition / 64.0) * 64.0, rise = vec3(0.0, -gTime * 0.33, 0.0);
+float a = powderGrain((eye + rd * 0.9) * 1.6 + rise), b = powderGrain((eye + rd * 0.45) * 3.7 + rise * 2.2 + 31.0);
+float vein = 1.0 - abs(a * 0.65 + b * 0.35 - 0.5) * 2.0;
+vec3 col = mix(vec3(0.22, 0.028, 0.004), vec3(0.92, 0.27, 0.022), smoothstep(0.30, 0.72, a * 0.55 + b * 0.45));
+col += vec3(0.75, 0.46, 0.08) * smoothstep(0.82, 0.99, vein) * smoothstep(0.35, 0.65, b);
+col *= 0.82 + 0.30 * smoothstep(-0.7, 0.9, rd.y) + 0.05 * sin(gTime * 2.3 + a * 6.0);
+float through = hand ? 0.40 : exp(-max(dist, 0.0) * 3.2);
+col = mix(col, color * vec3(0.55, 0.14, 0.04), through * 0.82);
+float edge = length((uv - 0.5) * vec2(1.9, 2.1));
+return col * (1.0 - 0.55 * smoothstep(0.55, 1.35, edge));
+}
+#if defined BIRDS && !defined NO_SKY_WORLD
+uniform float nearSea;
+#ifdef CLOUDS
+uniform sampler2D colortex6;
+#endif
+const float BIRD_RANGE = 720.0;
+const float BIRD_HOUR = 3600.0;
+float segmentDistance(vec2 p, vec2 a, vec2 b, out float along) {
+vec2 ab = b - a;
+along = saturate(dot(p - a, ab) / max(dot(ab, ab), 1e-9));
+return length(p - a - ab * along);
+}
+vec2 birdSwing(float t, float n, float phase) {
+float w = 6.2831853 * n / BIRD_HOUR;
+return vec2(sin(w * t + phase), w * cos(w * t + phase));
+}
+float birdShape(vec3 rd, vec3 pos, vec3 dir, float bank, float flap, float tip, float span, float size, float wing, float tail, float pixelAngle) {
+float d = length(pos);
+vec3 to = pos / d;
+if (dot(rd, to) < cos(min(size * 1.4 / d + 2.5 * pixelAngle, 1.55))) return 0.0;
+vec3 side = normalize(cross(dir, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
+vec3 up = cross(side, dir);
+vec3 s = side * cos(bank) + up * sin(bank), u = up * cos(bank) - side * sin(bank);
+vec3 ex = normalize(cross(abs(to.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0), to));
+vec3 ey = cross(to, ex);
+vec2 p = vec2(dot(rd, ex), dot(rd, ey)) / max(dot(rd, to), 1e-3) * d;
+vec2 fore = vec2(dot(dir, ex), dot(dir, ey)) * size;
+float along;
+float m = segmentDistance(p, fore * 0.13, fore * -0.17, along) - size * mix(0.060, 0.125, 4.0 * along * (1.0 - along));
+m = min(m, length(p - fore * 0.27) - size * 0.062);
+m = min(m, segmentDistance(p, fore * 0.12, fore * 0.25, along) - size * 0.040);
+if (tail > 0.0) m = min(m, segmentDistance(p, fore * -0.15, fore * -0.34, along) - size * tail * mix(0.035, 0.115, along));
+float broad = mix(0.030, 0.165, abs(dot(to, u))) * wing;
+for (int k = -1; k <= 1; k += 2) {
+vec3 arm = s * float(k) * cos(flap) + u * sin(flap);
+vec3 elbow3 = arm * (0.44 * span * size) + dir * (0.17 * size);
+vec3 tip3 = elbow3 + (s * float(k) * cos(tip) + u * sin(tip)) * (0.58 * span * size) - dir * (0.40 * size);
+vec3 mid3 = mix(elbow3, tip3, 0.5) + dir * (0.07 * size);
+vec2 elbow = vec2(dot(elbow3, ex), dot(elbow3, ey)), end = vec2(dot(tip3, ex), dot(tip3, ey)), mid = vec2(dot(mid3, ex), dot(mid3, ey));
+float h;
+m = min(m, segmentDistance(p, fore * -0.02, elbow, h) - size * broad * mix(1.30, 0.95, h));
+m = min(m, segmentDistance(p, elbow, mid, h) - size * broad * mix(0.95, 0.62, h));
+m = min(m, segmentDistance(p, mid, end, h) - size * broad * mix(0.62, 0.06, h));
+}
+float soft = max(d * pixelAngle, 0.012);
+return smoothstep(soft * 0.75, -soft * 0.75, m);
+}
+void renderBirds(inout vec3 color, vec3 rd, float pixelAngle, float maxDist, float thin) {
+float day = smoothstep(0.02, 0.16, gSunDir.y) * (1.0 - smoothstep(0.02, 0.25, rainStrength));
+if (day <= 0.0 || isEyeInWater != 0) return;
+float t = mod(gTime, BIRD_HOUR);
+float cover = 0.0, far = 0.0;
+vec3 coat = vec3(0.0);
+for (int f = 0; f < 6; f++) {
+float ff = float(f);
+vec3 h = hash33(vec3(ff * 7.0 + 1.0, 3.0, float(worldDay % 64)));
+bool slow = f == 5;
+float heading = 6.2831853 * fract(h.x + ff * 0.381966), speed = slow ? 1.2 + 1.0 * h.y : 5.5 + 6.0 * h.y;
+vec2 v = floor(vec2(cos(heading), sin(heading)) * speed * (BIRD_HOUR / BIRD_RANGE) + 0.5) * (BIRD_RANGE / BIRD_HOUR);
+vec2 across = vec2(-v.y, v.x) / max(length(v), 1e-3), sway = birdSwing(t, floor(28.0 + 30.0 * h.z), ff * 2.1);
+vec2 place = h.zy * BIRD_RANGE + v * t + across * sway.x * (slow ? 3.0 : 10.0);
+vec2 go = v + across * sway.y * (slow ? 3.0 : 10.0);
+vec2 rel = mod(place - cameraPosition.xz + 0.5 * BIRD_RANGE, BIRD_RANGE) - 0.5 * BIRD_RANGE;
+vec2 lap = floor((place - cameraPosition.xz + 0.5 * BIRD_RANGE) / BIRD_RANGE);
+vec3 who = hash33(vec3(lap + ff * 13.7, float(worldDay % 61) + 5.0 + ff * 0.71));
+if (who.x > (slow ? 0.60 : 0.46)) continue;
+int kind = slow ? 4 : (who.y < 0.20 ? 0 : (who.y < 0.45 ? 1 : (who.y < 0.66 ? 2 : (who.y < 0.84 ? 3 : (nearSea > 0.4 || inOcean > 0.4 ? 5 : 2)))));
+#ifdef BIRD_TEST
+kind = f == 5 ? 4 : (f == 4 ? 5 : f);
+#endif
+float room = kind == 0 ? 34.0 : (kind == 1 || kind == 5 ? 17.0 : (kind == 4 ? 34.0 : 7.0));
+vec2 rise = birdSwing(t, floor(40.0 + 40.0 * who.z), who.z * 40.0);
+float height = (kind == 0 ? 120.0 + 34.0 * who.z : (kind == 1 ? 84.0 + 24.0 * who.z : (kind == 4 ? 122.0 + 44.0 * who.z : (kind == 5 ? 72.0 + 22.0 * who.z : 92.0 + 46.0 * who.z))));
+vec3 C = vec3(rel.x, height + 4.0 * rise.x - cameraPosition.y, rel.y);
+#ifdef BIRD_TEST
+vec3 ahead = -gbufferModelViewInverse[2].xyz, sideways = gbufferModelViewInverse[0].xyz, upward = gbufferModelViewInverse[1].xyz;
+C = ahead * (22.0 + 5.0 * ff) + sideways * (mod(ff, 3.0) - 1.0) * 13.0 + upward * (ff < 3.0 ? 7.0 : -3.0);
+#endif
+float D = length(C), reach = room + 12.0;
+if (D > 310.0 + room || (D > reach && dot(rd, C) < D * cos(min(reach / D, 1.5)))) continue;
+vec3 vel = vec3(go.x, 4.0 * rise.y, go.y);
+vec3 lead = normalize(vel), flank = normalize(cross(lead, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
+int count = kind == 0 ? 7 + int(who.z * 7.0) : (kind == 1 ? 8 + int(who.z * 8.0) : (kind == 2 ? 2 : (kind == 5 ? 3 + int(who.z * 4.0) : 1)));
+for (int i = 0; i < count; i++) {
+float fi = float(i);
+vec3 g = hash33(vec3(fi + 2.0, ff + lap.x * 0.31, 9.0 + lap.y * 0.17));
+vec3 pos = C, move = vel;
+float bank = 0.0, size = 0.7, wing = 1.0, span = 1.0, tail = 0.35, flap, tip;
+float beat, busy;
+if (kind == 0) {
+float rank = floor((fi + 1.0) * 0.5);
+vec2 bob = birdSwing(t, 420.0 + floor(200.0 * g.x), fi);
+pos += -lead * (rank * 3.6 + 1.3 * g.x) + flank * (rank * 3.0 + 0.9 * g.y) * (i % 2 == 0 ? 1.0 : -1.0) + vec3(0.0, 0.9 * g.z + 0.35 * bob.x, 0.0);
+move.y += 0.35 * bob.y;
+size = 0.95 * (0.9 + 0.2 * g.z); wing = 0.95; tail = 0.25;
+beat = t * (19.0 + 3.0 * g.y) + g.x * 40.0; busy = 1.0;
+flap = 0.12 + 0.52 * sin(beat); tip = 0.05 + 0.50 * sin(beat - 0.9);
+} else if (kind == 1) {
+vec2 a = birdSwing(t, 560.0 + floor(400.0 * g.x), g.y * 30.0), b = birdSwing(t, 700.0 + floor(400.0 * g.z), g.x * 30.0), c = birdSwing(t, 620.0 + floor(300.0 * g.y), g.z * 30.0);
+pos += (g - 0.5) * vec3(17.0, 6.0, 17.0) + vec3(a.x, 0.45 * b.x, c.x) * 2.0;
+move += vec3(a.y, 0.45 * b.y, c.y) * 2.0;
+size = 0.34 * (0.85 + 0.35 * g.y); wing = 1.45; tail = 0.55;
+beat = t * (50.0 + 10.0 * g.z) + g.x * 40.0; busy = smoothstep(-0.35, 0.05, birdSwing(t, 1500.0 + floor(400.0 * g.x), g.y * 20.0).x);
+flap = mix(-0.25, 0.80 * sin(beat), busy); tip = mix(-0.45, 0.60 * sin(beat - 0.8), busy); span = mix(0.30, 1.0, busy);
+} else if (kind == 4) {
+float n = floor(120.0 + 60.0 * g.x), w = 6.2831853 * n / BIRD_HOUR, a = w * t + g.y * 6.28, R = 20.0 + 12.0 * g.z;
+pos += vec3(cos(a), 0.0, sin(a)) * R;
+move += vec3(-sin(a), 0.0, cos(a)) * R * w;
+bank = -0.42; size = 1.45; wing = 1.55; tail = 0.95;
+beat = t * 9.0 + g.x * 40.0; busy = smoothstep(0.80, 0.93, birdSwing(t, 130.0, g.z * 17.0).x);
+flap = mix(0.14, 0.42 * sin(beat), busy); tip = mix(0.30, 0.45 * sin(beat - 0.8), busy);
+} else {
+vec2 a = birdSwing(t, 230.0 + floor(200.0 * g.x), g.y * 30.0), b = birdSwing(t, 310.0 + floor(200.0 * g.z), g.x * 30.0);
+if (kind == 2) pos += flank * (i == 0 ? -1.3 : 1.3) + lead * (i == 0 ? 0.7 : -0.7);
+if (kind == 5) pos += (g - 0.5) * vec3(24.0, 8.0, 24.0);
+pos += flank * a.x * 1.6 + vec3(0.0, b.x * 0.9, 0.0);
+move += flank * a.y * 1.6 + vec3(0.0, b.y * 0.9, 0.0);
+bank = clamp(-a.x * 0.30, -0.35, 0.35);
+size = kind == 5 ? 0.92 : 0.55 + 0.25 * g.y; wing = kind == 5 ? 0.80 : 1.05; span = kind == 5 ? 1.12 : 1.0; tail = kind == 5 ? 0.45 : 0.35;
+beat = t * (kind == 5 ? 14.0 : 26.0 + 6.0 * g.z) + g.x * 40.0; busy = smoothstep(-0.20, 0.40, birdSwing(t, 300.0 + floor(150.0 * g.z), g.x * 17.0 + fi).x);
+flap = mix(0.16, 0.70 * sin(beat), busy); tip = mix(kind == 5 ? -0.18 : 0.10, 0.55 * sin(beat - 0.9), busy);
+}
+float d = length(pos);
+if (d < 22.0) {
+float near = sqr(1.0 - d / 22.0);
+vec3 away = normalize(pos + vec3(0.0, 0.35 * d + 0.5, 0.0));
+pos += away * near * 9.0;
+move += away * near * 14.0;
+d = length(pos);
+}
+if (d > maxDist) continue;
+float c = birdShape(rd, pos, normalize(move), bank, flap, tip, span, size, wing, tail, pixelAngle) * (1.0 - smoothstep(190.0, 300.0, d));
+if (c > cover) {
+cover = c; far = d;
+coat = kind == 5 ? vec3(0.62, 0.64, 0.66) : (kind == 0 ? vec3(0.085, 0.070, 0.055) : (kind == 4 ? vec3(0.070, 0.045, 0.028) : vec3(0.050, 0.045, 0.042)));
+}
+}
+}
+cover *= day * thin;
+if (cover <= 0.0) return;
+vec3 lit = coat * (stateFetch(STATE_LIGHT) * 0.55 + shIrradiance(stateSkySH(), vec3(0.0, 1.0, 0.0)) * 0.85);
+color = mix(color, mix(lit, color, 0.85 * smoothstep(50.0, 320.0, far)), cover * 0.93);
+}
+#endif
 /*
 const int colortex0Format = RGBA16F;
 const int colortex1Format = RGBA16;
@@ -556,8 +792,20 @@ if (d < 0.56 || isEyeInWater == 1) return 0.0;
 #ifdef NO_SKY_WORLD
 return 0.0;
 #else
-return worldEdgeFade(viewToPlayer(screenToView((vec2(px) + 0.5) / viewSize(), d)));
+vec4 w8 = texelFetch(colortex8, px, 0);
+return worldEdgeFade(viewToPlayer(screenToView((vec2(px) + 0.5) / viewSize(), d)), w8.b > 0.0 && w8.a > 0.9);
 #endif
+}
+#ifndef SUN_LIFT
+#define SUN_LIFT 0.20
+#endif
+float sunOnIt(ivec2 px, float l, float veil) {
+ivec2 last = ivec2(viewSize()) - 1;
+vec3 own = texelFetch(colortex2, px, 0).rgb * 0.36;
+own += (texelFetch(colortex2, min(px + ivec2(1, 1), last), 0).rgb + texelFetch(colortex2, max(px - ivec2(1, 1), ivec2(0)), 0).rgb) * 0.16;
+own += (texelFetch(colortex2, clamp(px + ivec2(1, -1), ivec2(0), last), 0).rgb + texelFetch(colortex2, clamp(px + ivec2(-1, 1), ivec2(0), last), 0).rgb) * 0.16;
+float a = luminance(srgbToLinear(own));
+return smoothstep(0.34, 0.76, l / (1.0 - exp(-1.6 * a) + 0.012 + 0.030 * veil)) * smoothstep(0.006, 0.026, a);
 }
 void main() {
 initGlobals();
@@ -649,10 +897,11 @@ fringed = true;
 }
 #ifdef TAA
 if (TAA_SHARPEN > 0.0 && !bentView) {
-vec3 a = texelFetch(colortex0, px + ivec2(0, 1), 0).rgb;
-vec3 b = texelFetch(colortex0, px + ivec2(0, -1), 0).rgb;
-vec3 c = texelFetch(colortex0, px + ivec2(1, 0), 0).rgb;
-vec3 d = texelFetch(colortex0, px + ivec2(-1, 0), 0).rgb;
+ivec2 lo = max(px - 1, ivec2(0)), hi = min(px + 1, ivec2(viewSize()) - 1);
+vec3 a = texelFetch(colortex0, ivec2(px.x, hi.y), 0).rgb;
+vec3 b = texelFetch(colortex0, ivec2(px.x, lo.y), 0).rgb;
+vec3 c = texelFetch(colortex0, ivec2(hi.x, px.y), 0).rgb;
+vec3 d = texelFetch(colortex0, ivec2(lo.x, px.y), 0).rgb;
 vec3 mn = min(color, min(min(a, b), min(c, d)));
 vec3 mx = max(color, max(max(a, b), max(c, d)));
 vec3 tc = tmRange(color);
@@ -662,7 +911,30 @@ if (fringed) { mn = min(mn, color); mx = max(mx, color); }
 color = clamp(sharp, mn, mx);
 }
 #endif
+#if defined BIRDS && !defined NO_SKY_WORLD
+{
+float zb = sceneDepth0(px);
+if (zb >= 0.56) {
+float thin = 1.0;
+#ifdef CLOUDS
+if (cameraPosition.y > CLOUD_ALTITUDE) { float a = texelFetch(colortex6, px, 0).a; thin = a < 0.0 ? 1.0 : a; }
+#endif
+renderBirds(color, viewDirToWorld(normalize(screenToView(vUv, 0.9))), 2.0 * gbufferProjectionInverse[1][1] / viewHeight, zb >= SKY_DEPTH ? 1e5 : length(screenToView(vUv, zb)), thin);
+}
+}
+#endif
 float plain = luminance(color);
+float gone = 0.0, hills = 0.0;
+#ifndef NO_SKY_WORLD
+if (isEyeInWater == 0) {
+float z0 = sceneDepth0(ivec2(gl_FragCoord.xy));
+float off0 = z0 < 0.56 ? 0.0 : length(screenToView(vUv, z0));
+gone = z0 >= SKY_DEPTH ? 0.45 : smoothstep(45.0, 130.0, off0);
+hills = smoothstep(120.0, 260.0, off0);
+gone *= smoothstep(-0.04, 0.12, gSunDir.y) * (1.0 - rainStrength) * (1.0 - eyeIndoors()) * (1.0 - 0.85 * inJungle);
+gone *= 1.0 - smoothstep(-0.30, 0.45, dot(normalize(viewDirToWorld(screenToView(vUv, 0.9))), gSunDir)) * (1.0 - smoothstep(0.34, 0.62, gSunDir.y));
+}
+#endif
 #if defined BLOOM && DEBUG_VIEW == 0
 {
 const float G[7] = float[](0.150, 0.088, 0.046, 0.024, 0.0125, 0.0065, 0.0040);
@@ -692,8 +964,8 @@ stray += G[i] * max(t - color, vec3(0.0));
 }
 bloom /= wsum;
 vec2 off = vUv - 0.5;
-color += stray * (HALATION * BLOOM_STRENGTH * M_GLOW * mix(1.0, 0.45, smoothstep(0.05, 0.50, dot(off, off))));
-float glow = LIGHT_BREATH;
+color += stray * (HALATION * mix(1.0, 1.50, gone) * BLOOM_STRENGTH * M_GLOW * mix(1.0, 0.45, smoothstep(0.05, 0.50, dot(off, off))));
+float glow = LIGHT_BREATH * mix(1.0, 2.1, gone);
 #if defined VOLUMETRIC_AIR && defined VOLUMETRIC_FOG
 if (isEyeInWater == 0) glow += 0.32 * (1.0 - saturate(textureLod(colortex11, seen * ceil(viewSize() * 0.5) / viewSize(), 0.0).g));
 #endif
@@ -765,8 +1037,8 @@ fragColor = vec4(linearToSrgb(color / (1.0 + color)), 1.0);
 return;
 #endif
 color = applyWhiteBalance(color, WHITE_BALANCE + M_WARM);
-if (rainStrength > 0.002) {
-float gloom = rainStrength * (1.0 - dryStorm) * (1.0 - 0.62 * snowStorm);
+if (rainSeen > 0.002) {
+float gloom = rainSeen * (1.0 - dryStorm) * (1.0 - 0.62 * snowStorm);
 float lit = 1.0 - saturate(texelFetch(colortex0, px, 0).a);
 lit = max(sqrt(lit), smoothstep(1.5, 3.2, color.r / max(color.b, 1e-6)) * smoothstep(0.07, 0.30, luminance(color)));
 color *= mix(vec3(1.0), mix(mix(vec3(0.76, 0.96, 1.22), vec3(0.80, 0.98, 1.12), thunderStrength), vec3(1.16, 0.90, 0.62), lit), gloom * mix(0.45, 1.0, gDayFactor));
@@ -775,7 +1047,7 @@ color *= mix(vec3(1.0), mix(mix(vec3(0.76, 0.96, 1.22), vec3(0.80, 0.98, 1.12), 
 float l = luminance(color);
 float shade = 1.0 - smoothstep(0.02, 0.45, l);
 float lamp = smoothstep(2.2, 5.0, color.r / max(color.b, 1e-6)) * smoothstep(0.05, 0.4, l);
-color *= mix(vec3(1.0), vec3(0.78, 0.99, 1.34), shade * (1.0 - lamp) * rainStrength * (1.0 - dryStorm) * (1.0 - 0.75 * snowStorm) * mix(0.70, 0.30, thunderStrength) * gDayFactor);
+color *= mix(vec3(1.0), vec3(0.78, 0.99, 1.34), shade * (1.0 - lamp) * rainSeen * (1.0 - dryStorm) * (1.0 - 0.75 * snowStorm) * mix(0.70, 0.30, thunderStrength) * gDayFactor);
 }
 float golden = smoothstep(-0.08, 0.01, gSunDir.y) * (1.0 - smoothstep(0.20, 0.64, gSunDir.y)) * (1.0 - 0.85 * rainStrength);
 #ifndef NO_SKY_WORLD
@@ -835,12 +1107,24 @@ color.g += 0.35 * red;
 vec3 asLand = ofSky < 1.0 && isEyeInWater == 0 ? applyShadeSense(color, SHADE_SENSE * 0.45 * gDayFactor) : color;
 if (isEyeInWater == 0) {
 float l = luminance(asLand), deepShade = (1.0 - smoothstep(0.02, 0.17, l)) * gDayFactor * (1.0 - 0.6 * rainStrength) * (1.0 - eyeIndoors()) * (1.0 - inCave);
+float sunny = mirror || ofSky > 0.0 || sceneDepth0(px) < 0.56 ? 0.0 : sunOnIt(px, l, gone) * gDayFactor * (1.0 - rainStrength) * (1.0 - eyeIndoors()) * (1.0 - inCave);
+deepShade *= 1.0 - 0.90 * sunny;
+deepShade *= 1.0 - 0.70 * gone * (1.0 - 0.65 * hills);
 vec3 cold = asLand * SHADE_COLD;
 asLand = mix(asLand, cold * (l / max(luminance(cold), 1e-6)), deepShade);
+asLand *= 1.0 + SUN_LIFT * sunny * (1.0 - smoothstep(0.12, 0.46, l));
+#ifdef SHOW_SUN
+fragColor = vec4(vec3(sunny), 1.0); return;
+#endif
 }
 color = mix(asLand, applyDaylightBlue(color, DAYLIGHT_BLUE * byDay * (mirror ? 0.7 : 1.0)), ofSky);
 #endif
 color = moodTone(color);
+if (isEyeInWater >= 2) {
+float zp = sceneDepth0(px), dp = zp >= SKY_DEPTH ? 1e5 : length(screenToView(vUv, zp));
+vec3 look = viewDirToWorld(normalize(screenToView(vUv, 0.9)));
+color = isEyeInWater == 3 ? powderSnow(color, look, dp, zp < 0.56, vUv) : lavaInside(color, look, dp, zp < 0.56, vUv);
+}
 vec2 q = vUv - 0.5;
 vec2 qr = q * vec2(aspectRatio / 1.7778, 1.0);
 color *= 1.0 - max(VIGNETTE + M_CORNER, 0.0) * smoothstep(0.25, 0.95, dot(qr, qr) * 2.0);

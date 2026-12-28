@@ -153,7 +153,7 @@ if (m == MAT_UNLIT) return 1.0;
 #ifdef GLOWING_ORES
 if (m == MAT_ORE) return smoothstep(0.24, 0.55, sat) * smoothstep(0.25, 0.75, mx) * 0.40;
 #endif
-if (lightLevel > 0.3 && m == MAT_DEFAULT)
+if (lightLevel > 0.3 && (m == MAT_DEFAULT || m == MAT_VINE))
 return lightLevel * smoothstep(0.5, 0.95, mx) * 0.8;
 return 0.0;
 }
@@ -254,7 +254,7 @@ float early = noise2(wp.xz * 0.060 + 77.0) - 0.5;
 float y = yearNow + early * 0.5;
 float spring = max(1.0 - abs(y - 0.5) * 1.25, 0.0) + max(1.0 - abs(y - 4.5) * 1.25, 0.0);
 float autumn = smoothstep(2.0, 2.45, y) * (1.0 - smoothstep(3.0, 3.4, y));
-float winter = max(smoothstep(3.0, 3.4, y), 1.0 - smoothstep(-0.1, 0.25, y));
+float round_ = y < 2.0 ? y + 4.0 : y, winter = smoothstep(3.0, 3.4, round_) * (1.0 - smoothstep(4.0, 4.25, round_));
 float l = luminance(lin);
 vec3 springC = vec3(0.86, 1.08, 0.30), autumnC, winterC;
 if (leaves) {
@@ -420,8 +420,12 @@ return sum;
 void surfaceWeather(inout GBufferData g, inout vec3 srgb, vec3 tint, vec3 wp, float reliefDeep, bool ownRelief) {
 int mat = g.material;
 float dist = length(wp - cameraPosition);
+float dry = 0.0;
+#ifdef RAIN_ROOF
+if (max(soak, snowCover) > 0.005 && g.skyLight > 0.93) dry = rainRoof(wp - cameraPosition + g.flatNormal * 0.3);
+#endif
 #if defined RAIN_PUDDLES
-if (soak > 0.01 && g.skyLight > 0.93) {
+if (soak > 0.01 && g.skyLight > 0.93 && dry < 0.5 && mat != MAT_LAVA) {
 float open = smoothstep(0.935, 0.985, g.skyLight);
 if (matIsFoliage(mat)) {
 float damp = soak * open;
@@ -436,10 +440,10 @@ float level = mix(0.80, turf ? 0.575 : 0.50, puddleFill);
 n += saturate(reliefDeep * 3.2) * 0.17 - 0.035 * smoothstep(0.0, 0.06, reliefDeep);
 float puddle = smoothstep(level, level + 0.035, n) * up * open * smoothstep(0.02, 0.25, puddleFill);
 float shore = smoothstep(level - 0.07, level, n) * up * open * puddleFill;
-float porous = 1.0 - smoothstep(0.25, 0.60, g.smoothness);
+float dull = 1.0 - saturate(g.emission), porous = (1.0 - smoothstep(0.25, 0.60, g.smoothness)) * dull;
 float l = luminance(srgb);
 srgb = mix(vec3(l), srgb, 1.0 + 0.16 * wet * porous);
-srgb *= mix(1.0, turf ? 0.74 : 0.62, saturate(wet * 0.70 + shore * 0.35) * mix(0.3, 1.0, porous)) * mix(1.0, 0.66, puddle);
+srgb *= mix(1.0, turf ? 0.74 : 0.62, saturate(wet * 0.70 + shore * 0.35) * mix(0.3 * dull, 1.0, porous)) * mix(1.0, 0.66, puddle * dull);
 srgb = max(srgb, vec3(0.0));
 g.smoothness = mix(g.smoothness, mix(max(g.smoothness, turf ? 0.54 : 0.68), 0.975, puddle), wet);
 g.f0 = max(g.f0, mix(0.045 * wet, 0.075, puddle));
@@ -460,9 +464,9 @@ g.smoothness = mix(g.smoothness, 0.30, crown);
 }
 #endif
 #if defined SNOW_COVER
-if (snowCover > 0.005 && g.skyLight > 0.93 && mat != MAT_SNOW && mat != MAT_WATER_PLANT && g.emission < 0.2) {
+if (snowCover > 0.005 && g.skyLight > 0.93 && dry < 0.5 && mat != MAT_SNOW && mat != MAT_WATER_PLANT && mat != MAT_LAVA && g.emission < 0.2) {
 float open = smoothstep(0.935, 0.985, g.skyLight);
-open *= mix(smoothstep(-46.0, -14.0, wp.y - cameraPosition.y), 1.0, winterSnow);
+open *= mix(1.0, smoothstep(72.0, 92.0, wp.y), smoothstep(112.0, 150.0, cameraPosition.y) * (1.0 - winterSnow));
 open *= 1.0 - smoothstep(0.74, 0.90, g.blockLight);
 vec3 an = abs(g.flatNormal);
 vec2 sc = an.y > 0.5 ? wp.xz : (an.x > an.z ? wp.zy : wp.xy);
@@ -485,7 +489,7 @@ if (an.y > 0.5 && !matIsFoliage(mat)) {
 vec2 wave = snowDrift(wp.xz, dist) * cover;
 g.normal = normalize(g.normal - vec3(wave.x, 0.0, wave.y));
 }
-if (cover > 0.5) g.material = MAT_SNOW;
+if (cover > 0.5) { g.material = MAT_SNOW; g.f0 = 0.02; }
 }
 }
 #endif
@@ -545,7 +549,7 @@ vec3 wp = vPlayerPos + cameraPosition;
 bool turf = vMaterial == MAT_TURF;
 int mat = turf ? MAT_DEFAULT : vMaterial;
 vec3 c = blockGrain(vColor.rgb, wp, n, mat);
-bool green = mat == MAT_LEAVES || (mat == MAT_DEFAULT && vColor.g > vColor.b * 1.12 && vColor.g >= vColor.r * 0.96);
+bool green = mat == MAT_LEAVES || turf;
 if (turf && abs(n.y) < 0.5) { c = mix(vec3(0.525, 0.376, 0.263), c, 0.28); green = false; }
 vec3 tint = green ? vColor.rgb / max(maxOf(vColor.rgb), 1e-3) : vec3(1.0);
 farSurface(c / max(tint, vec3(1e-3)), tint, n, vLight, 1.0, wp, mat, out1, out2, out3);

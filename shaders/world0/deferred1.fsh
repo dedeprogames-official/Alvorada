@@ -61,16 +61,20 @@ const float SKY_DEPTH = 1.0;
 float worldFar() { return far; }
 #define sceneDepth1(p) texelFetch(depthtex1, p, 0).r
 #endif
-float worldEdgeFade(vec3 p) {
+float worldEdgeFade(vec3 p, bool water) {
 float d = length(p.xz), r = d / worldFar();
 #ifdef FAR_TERRAIN
 return smoothstep(0.90, 0.99, r);
 #else
 float down = smoothstep(0.05, 0.30, -p.y / max(d, 1.0));
-float sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+float sea = 0.0;
+#ifndef NO_SKY_WORLD
+if (water) sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+#endif
 return smoothstep(mix(mix(1.03, 0.90, down), 0.62, sea), mix(1.08, 0.99, max(down, sea)), r);
 #endif
 }
+float worldEdgeFade(vec3 p) { return worldEdgeFade(p, false); }
 vec3 projectAndDivide(mat4 m, vec3 p) {
 vec4 h = m * vec4(p, 1.0);
 return h.xyz / h.w;
@@ -209,6 +213,11 @@ return e < 0.0 || dist <= e;
 #ifndef CU_GROUND
 #define CU_GROUND 0.30
 #endif
+const float CU_THICK = CLOUD_TOP_ALT - CLOUD_BASE_ALT;
+const float CU_LOW_ALT = CLOUD_BASE_ALT;
+const float CU_UP_ALT = CLOUD_SEA + (CLOUD_BASE_ALT - CLOUD_SEA) * 1.95;
+const float CU_UP_DEEP = CU_THICK * 0.72;
+const float CU_UP_ROOF = CU_UP_ALT + CU_UP_DEEP;
 ivec2 cloudSubpixel(int frame) {
 #if CLOUD_UPSCALE == 1
 return ivec2(0);
@@ -311,9 +320,10 @@ hist = clamp(hist, mean - room, mean + room);
 }
 const float OWN = CLOUD_UPSCALE <= 2 ? 0.24 : (CLOUD_UPSCALE == 3 ? 0.38 : 0.50);
 const float PULL = 0.12 / float(CLOUD_UPSCALE * CLOUD_UPSCALE);
+float among = 1.0 - smoothstep(0.0, 200.0, max(CU_LOW_ALT - CLOUD_CAM.y, CLOUD_CAM.y - CU_UP_ROOF));
 vec4 result;
-if (isFresh && fresh.a >= 0.0) result = haveHist ? mix(hist, fresh, OWN) : fresh;
-else if (haveHist) result = haveFresh ? mix(hist, mean, PULL) : hist;
+if (isFresh && fresh.a >= 0.0) result = haveHist ? mix(hist, fresh, mix(OWN, max(OWN, 0.62), among)) : fresh;
+else if (haveHist) result = haveFresh ? mix(hist, mean, mix(PULL, 0.16, among)) : hist;
 else if (haveFresh) result = mean;
 else result = vec4(0.0, 0.0, 0.0, 1.0);
 cloudOut = vec4(max(result.rgb, vec3(0.0)), saturate(result.a));

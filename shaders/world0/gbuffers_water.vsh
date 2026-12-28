@@ -526,7 +526,7 @@ flow = vec3(1.0, 0.0, 9.0);
 wave = 0.0;
 Shore s = shoreAt(p.xz);
 if (s.size <= 0.0 || s.d > 36.0) return vec3(0.0);
-float leave = surfLeave(p, sky);
+float leave = surfLeave(p, sky) * (1.0 - smoothstep(27.0, 36.0, s.d));
 if (leave <= 0.002) return vec3(0.0);
 vec3 share = swellShare();
 float H = surfTall(s.size) * leave, c = surfSpeed(s.d), far_ = smoothstep(3.0, 7.0, s.d);
@@ -620,12 +620,14 @@ if (foam.y > 0.02) up += foam.y * foam.x * (textureLod(foamTex, (s.w - land * t 
 ahead += slide;
 float into = dot(ahead, land), room = max(s.d, 0.0) + mix(-0.04, 9.0, s.beach);
 ahead -= land * max(into - room, 0.0);
+ahead += land * max(-0.02 - dot(ahead, land), 0.0) * (1.0 - smoothstep(0.35, 1.1, s.d));
 float bed = (1.0 - smoothstep(0.55, 1.15, d)) * s.beach * smoothstep(0.0, 0.10, X);
 if (bed > 0.0) {
 float film = (0.006 + 0.0005 * length(p.xz) + 0.010 * smoothstep(0.0, 0.5, X + d)) + max(up, 0.0) * smoothstep(-0.02, 0.22, X + d);
 up = mix(up, SAND + film, bed);
 flow.z = mix(9.0, X + d, step(d, 0.6));
 }
+up = max(up, -max(s.depth - 0.12, 0.0));
 return vec3(ahead.x, up, ahead.y);
 }
 #endif

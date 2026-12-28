@@ -21,6 +21,7 @@ const uint VOX_TINT = 2u;
 const uint VOX_SOLID = 4u;
 uint voxelKind(uint v) { return v >> 28; }
 vec3 voxelColor(uint v) { return vec3(float((v >> 12) & 63u), float((v >> 6) & 63u), float(v & 63u)) / 63.0; }
+float voxelBright(uint v) { return float((v >> 18) & 63u) / 63.0; }
 bool voxelIsLeaf(uint v) { return (v >> 24) == ((VOX_TINT << 4) | 15u); }
 const int RIPPLE_N = 1024;
 const int RIPPLE_MASK = RIPPLE_N - 1;
@@ -65,8 +66,8 @@ for (int y = VOX_SIZE.y - 2; y > 0; y--) {
 uint v = block(p, y);
 if (v == 0u) continue;
 any_ = true;
-if (isWater(v)) return y;
-if (voxelKind(v) == VOX_SOLID) return -1;
+if (isWater(v)) return voxelBright(v) > 0.5 || y == VOX_SIZE.y - 2 ? y : -1;
+if (voxelKind(v) == VOX_SOLID || (voxelKind(v) == VOX_TINT && !voxelIsLeaf(v))) return -1;
 }
 return any_ ? -1 : (cameraPositionInt.y - VOX_SIZE.y / 2 > 61 ? -3 : -2);
 }
@@ -102,9 +103,10 @@ ivec2 q = clamp(from + ivec2(sign(vec2(SHORE_N / 2) - vec2(p) - 0.5)), ivec2(0),
 vec4 n = cell(q, 0);
 put(p, 0, n);
 put(p, 1, vec4(vec3(n.b > 0.0 ? 1.0 : 0.0), cell(q, 1).a));
-put(p, 2, vec4(cell(q, 2).r, 0.0, 0.0, 0.0));
+put(p, 2, vec4(cell(q, 2).r, 0.0, 0.0, 1.0));
 return;
 }
+if (y != -3) bed.a = 0.0;
 if (y != -3) {
 bool now = y >= 0;
 if (now != water) own.r = now ? 0.6 : -0.6;
@@ -112,6 +114,14 @@ water = now;
 if (now) level = float(y + base) + 1000.0;
 bed.r = now ? waterDepth(p, y) : 0.0;
 }
+}
+if (known && bed.a > 0.5) {
+ivec2 q = clamp(from + ivec2(sign(vec2(SHORE_N / 2) - vec2(p) - 0.5)), ivec2(0), HI);
+vec4 n = cell(q, 0);
+put(p, 0, n);
+put(p, 1, vec4(vec3(n.b > 0.0 ? 1.0 : 0.0), cell(q, 1).a));
+put(p, 2, vec4(cell(q, 2).r, 0.0, 0.0, 1.0));
+return;
 }
 float heat = 0.0, open = 0.0, beach = 0.0, bw = 0.0, near_ = -1.0, best = 0.0, deep = 0.0, dw = 0.0, calm = 0.0;
 for (int k = 0; k < 9; k++) {

@@ -92,16 +92,20 @@ const float SKY_DEPTH = 1.0;
 float worldFar() { return far; }
 #define sceneDepth1(p) texelFetch(depthtex1, p, 0).r
 #endif
-float worldEdgeFade(vec3 p) {
+float worldEdgeFade(vec3 p, bool water) {
 float d = length(p.xz), r = d / worldFar();
 #ifdef FAR_TERRAIN
 return smoothstep(0.90, 0.99, r);
 #else
 float down = smoothstep(0.05, 0.30, -p.y / max(d, 1.0));
-float sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+float sea = 0.0;
+#ifndef NO_SKY_WORLD
+if (water) sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+#endif
 return smoothstep(mix(mix(1.03, 0.90, down), 0.62, sea), mix(1.08, 0.99, max(down, sea)), r);
 #endif
 }
+float worldEdgeFade(vec3 p) { return worldEdgeFade(p, false); }
 vec3 projectAndDivide(mat4 m, vec3 p) {
 vec4 h = m * vec4(p, 1.0);
 return h.xyz / h.w;
@@ -800,7 +804,7 @@ float high = length(L.xz), flat_ = max(high, 0.05), slope = max(L.y, 0.05) / fla
 vec2 way = L.xz / max(high, 1e-4);
 float u = dot(r, way), v = dot(r, vec2(-way.y, way.x)), from = max((base - CLOUD_CAM.y) / slope, 0.0), to = from + deep / slope;
 float lane = exp(-sqr(v / (mix(400.0, 380.0, late) * wide + 0.036 * late * max(u, 0.0)))) * smoothstep(from * 0.55 - 300.0, from * 0.95, u) * (1.0 - smoothstep(to, to * 1.35 + 200.0, u));
-return 0.01 * float(SUN_WINDOW) * mix(1.0, 1.7, late) * lane * gDayFactor * smoothstep(0.004, 0.05, high);
+return 0.01 * float(SUN_WINDOW) * mix(1.0, 1.7, late) * lane * gDayFactor * smoothstep(0.004, 0.05, high) * smoothstep(60.0, 420.0, base - CLOUD_CAM.y);
 }
 #endif
 vec2 cuDriftLow() { return CLOUD_CAM.xz + CLOUD_WIND.xz * gCloudTime; }
@@ -883,6 +887,7 @@ vec3 ambSide = shIrradiance(cl.skySH, normalize(vec3(-rd.x, 0.25, -rd.z))) * clo
 float noon = gDayFactor * (1.0 - gGolden);
 vec3 skyFill = mix(vec3(1.0), CU_SKYFILL * vec3(0.93, 1.0, 1.10), noon);
 int taps = clamp(lightSteps - 1, 3, 6);
+float within = 1.0 - smoothstep(30.0, 220.0, max(base - CLOUD_CAM.y, CLOUD_CAM.y - base - deep));
 float t = t0 + max((t0 + 500.0) * grow, least) * dither, rnd = dither;
 vec3 J = vec3(0.0);
 bool ask = true;
@@ -890,6 +895,7 @@ for (int i = 0; i < steps * 2; i++) {
 if (t >= t1) break;
 rnd = fract(rnd + 0.61803399);
 float px = t * pix, stride = max((t + 500.0) * grow, least);
+if (within > 0.0) stride = mix(stride, min(stride, 5.0 + 0.13 * t), within);
 vec3 p = rd * t;
 float alt = cloudAltitude(p), h = (alt - base) / deep;
 vec3 q = vec3(p.x + drift.x, alt, p.z + drift.y);
@@ -897,6 +903,10 @@ float map = cuMap(q.xz, p.xz, w, up);
 if (map <= -0.30) { t += max(stride, min((-map - 0.30) * 170.0 * size, stride * 2.5)) * (0.85 + 0.30 * rnd); continue; }
 float v = cuLoaf(map, h, deep, q, size), d = 0.0;
 if (v > 0.0) d = saturate(cuEaten(v, q, h, up, px) * mix(CU_FIRM * 0.7, CU_FIRM * 2.0, smoothstep(0.10, 0.60, h)) * mix(1.60, 0.743, CLOUD_SOFTNESS));
+if (within > 0.0 && t < 260.0 && v > -0.12) {
+float shred = textureLod(cloudDetailTex, (q + vec3(0.0, -gCloudTime * CLOUD_SPEED * 1.6, 0.0)) * (1.0 / 74.0), 0.0).r + 0.5 * textureLod(cloudDetailTex, q.zxy * (1.0 / 29.0), 0.0).g;
+d = mix(d, saturate(max(d, 0.10 * smoothstep(-0.12, 0.05, v)) * (2.6 * shred - 0.85)), within * (1.0 - smoothstep(90.0, 260.0, t)));
+}
 float crease = gCuCrease;
 float dt = stride * (0.62 + 0.76 * (1.0 - T));
 if (d > 0.003) {

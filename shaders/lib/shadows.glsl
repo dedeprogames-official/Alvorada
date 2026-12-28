@@ -110,7 +110,8 @@ ShadowInfo sampleShadow(vec3 p, vec3 n, vec3 L, vec2 noise, int blockerSamples, 
     float rot = noise.x * TAU;
 
     // ---- 1. blocker search -------------------------------------------------------------------
-    float searchWorld = clamp(0.30 * SHADOW_SOFTNESS + texel * 1.5, texel * 2.0, 1.2);
+    // (in the rain the edges are three times as wide, and so is the search, or they would break off half way)
+    float searchWorld = clamp(0.30 * SHADOW_SOFTNESS * mix(1.0, 3.0, rainStrength) + texel * 1.5, texel * 2.0, mix(1.2, 2.1, rainStrength));
     float blk = 0.0;
     float blkN = 0.0;
     vec2 leaf = vec2(0.0);

@@ -31,6 +31,7 @@ n = fract(n + float(frameCounter % 64) * vec4(0.61803399, 0.75487767, 0.56984029
 #endif
 return n;
 }
+#define MAT_LAVA 2
 #define MAT_LEAVES 3
 #define MAT_STEM 10
 bool matIsFoliage(int m) { return m >= MAT_LEAVES && m <= MAT_STEM; }
@@ -128,6 +129,7 @@ vec3 packN = vec3(0.0, 0.0, 1.0);
 vec2 sheet = vec2(textureSize(normals, 0)), whole = max(vSprite.zw - vSprite.xy, vec2(1e-7)), packQ = (vUv - vSprite.xy) / whole;
 float packFine = maxOf(max(abs(gradX), abs(gradY)) * sheet);
 bool photo = packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
+if (vMaterial == MAT_LAVA) photo = deepHere = false;
 Worn worn;
 worn.corner = worn.size = ivec2(1);
 worn.entry = 0u;

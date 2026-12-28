@@ -70,6 +70,7 @@ return n;
 #define MAT_DEFAULT 0
 #define MAT_LAVA 2
 #define MAT_LEAVES 3
+#define MAT_VINE 7
 #define MAT_STEM 10
 #define MAT_FIRE 20
 #define MAT_TORCH 21
@@ -116,7 +117,7 @@ if (m == MAT_UNLIT) return 1.0;
 #ifdef GLOWING_ORES
 if (m == MAT_ORE) return smoothstep(0.24, 0.55, sat) * smoothstep(0.25, 0.75, mx) * 0.40;
 #endif
-if (lightLevel > 0.3 && m == MAT_DEFAULT)
+if (lightLevel > 0.3 && (m == MAT_DEFAULT || m == MAT_VINE))
 return lightLevel * smoothstep(0.5, 0.95, mx) * 0.8;
 return 0.0;
 }
@@ -314,6 +315,7 @@ vec3 packN = vec3(0.0, 0.0, 1.0);
 vec2 sheet = vec2(textureSize(normals, 0)), whole = max(vSprite.zw - vSprite.xy, vec2(1e-7)), packQ = (vUv - vSprite.xy) / whole;
 float packFine = maxOf(max(abs(gradX), abs(gradY)) * sheet);
 bool photo = packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
+if (vMaterial == MAT_LAVA) photo = deepHere = false;
 Worn worn;
 worn.corner = worn.size = ivec2(1);
 worn.entry = 0u;
@@ -415,9 +417,9 @@ g.ao = ao;
 surfaceMaterial(g, col.rgb, molten, vLightLevel);
 if (ownLight) g.emission = 1.0;
 if (burning >= 0.0) { g.emission = burning; g.ao = 1.0; g.blockLight = 0.0; g.skyLight = 0.0; }
-bool hasNormalMap = false;
+bool hasNormalMap = false, ownSpec = false;
 #if defined LABPBR && !defined GB_BASIC && !defined GB_UNLIT
-if (!ownLight && burning < 0.0) {
+if (!ownLight && burning < 0.0 && vMaterial != MAT_LAVA) {
 #ifdef USE_PARALLAX
 vec4 nt = photo ? packEven(normals, worn, packQ) : textureGrad(normals, uvP, gradX, gradY);
 vec4 st = photo ? packEven(specular, worn, packQ) : textureGrad(specular, uvP, gradX, gradY);
@@ -435,7 +437,8 @@ vec3 B = normalize(cross(T, g.flatNormal) * (vTangent.w < 0.0 ? 1.0 : -1.0));
 #ifdef USE_PARALLAX
 n = normalize(mix(n, packN, 0.75 * packFlank));
 #endif
-g.normal = normalize(T * n.x + B * n.y + g.flatNormal * n.z);
+vec3 lie = g.flatNormal;
+g.normal = normalize(T * n.x + B * n.y + lie * n.z);
 g.ao *= nt.z > 0.0 ? nt.z : 1.0;
 hasNormalMap = true;
 if (nt.a > 0.004) reliefDeep = max(reliefDeep, 1.0 - nt.a);
@@ -443,6 +446,7 @@ if (nt.a > 0.004) reliefDeep = max(reliefDeep, 1.0 - nt.a);
 if (st.r + st.g + st.b > 0.004 || (st.a > 0.004 && st.a < 0.998)) {
 g.smoothness = st.r;
 g.f0 = st.g;
+ownSpec = true;
 #ifdef USE_PARALLAX
 g.emission = max(g.emission, mapShine(st.a, uvP));
 #else

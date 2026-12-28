@@ -76,7 +76,7 @@ vec3 heldLightColor(int id) {
     if (id == 10024) return vec3(0.20, 0.85, 1.00);      // soul fire
     if (id == 10025) return vec3(1.00, 0.12, 0.04);      // redstone
     if (id == 10034) return vec3(0.30, 1.00, 0.34);      // the flame of copper
-    if (id == 10050) return vec3(0.70, 0.95, 1.00);      // sea lantern
+    if (id == 10050 || id == 10057) return vec3(0.70, 0.95, 1.00);      // sea lantern, glow lichen
     if (id == 10051) return vec3(0.55, 1.00, 0.45);      // verdant froglight
     if (id == 10052) return vec3(1.00, 0.62, 0.92);      // pearlescent froglight
     if (id == 10054) return vec3(1.00, 0.36, 0.08);      // lava

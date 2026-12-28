@@ -208,6 +208,10 @@ vec3 specularHighlight(vec3 N, vec3 V, vec3 L, vec3 f0, float alpha, vec3 lc) {
 #ifndef LEAF_GLOW
 #define LEAF_GLOW 0.70
 #endif
+// (measured on the same trees from the same spot: the sunny side of a crown a hundred steps away was a third darker than one expects it, with the dark between the leaves as it should be)
+#ifndef CROWN_SUN
+#define CROWN_SUN 0.28
+#endif
 #ifndef NEEDLE_GLOW
 #define NEEDLE_GLOW 0.48
 #endif
@@ -216,6 +220,18 @@ vec3 specularHighlight(vec3 N, vec3 V, vec3 L, vec3 f0, float alpha, vec3 lc) {
 #endif
 // ------------------------------------------------------------------------------------------------
 // The shading function.  shadow.light = rgb direct visibility.
+#ifndef AMID_WALL
+#define AMID_WALL 3.2
+#endif
+#ifndef LAVA_HOLD
+#define LAVA_HOLD 0.40
+#endif
+#ifndef LAVA_PALE
+#define LAVA_PALE 0.30
+#endif
+#ifndef AMID_LAMP
+#define AMID_LAMP 0.36
+#endif
 // Returns outgoing radiance (diffuse + direct specular + emission). Environment reflections are added
 // later by the reflection pass.
 // ------------------------------------------------------------------------------------------------
@@ -306,6 +322,9 @@ vec3 shadeSurface(Surface s, LightEnv env, ShadowInfo shadow, float cloudSh) {
     vec3 transmitted = vec3(0.0);
     // Against a low sun a crown is a shape: a dark heart with a burning rim. The eye has narrowed for the bright air around it, and it is this black that makes the air shine
     float against = s.material == MAT_LEAVES || s.material == MAT_VINE ? CROWN_SHAPE * smoothstep(0.10, 0.72, dot(-s.view, L)) * (1.0 - smoothstep(0.36, 0.78, L.y)) : 0.0;
+    // The sunny side of a crown is a thousand small mirrors and lamps, one behind the other: what the first leaf does not send back the next one does. Close by one sees each of them; from further off
+    // they are one bright thing, and the gaps between them must not count for more than the leaves
+    if (s.material == MAT_LEAVES || s.material == MAT_VINE) direct *= 1.0 + CROWN_SUN * mix(0.35, 1.0, smoothstep(16.0, 64.0, length(s.pos))) * (1.0 - against) * gDayFactor * (1.0 - rainStrength);
 #ifdef SUBSURFACE_SCATTERING
     if (s.sss > 0.0) {
         // Light coming through the leaf. It casts no hard shadow, it only dims with the amount of
@@ -374,7 +393,9 @@ vec3 shadeSurface(Surface s, LightEnv env, ShadowInfo shadow, float cloudSh) {
     ambN *= 1.0 - 0.42 * against;
     // (what gets into a crown from the sky is taken by the leaves at the top. Further down it is dim, and that is what makes it a round thing and not a
     // green board. The game counts the leaves above: a level of sky light each)
+#ifndef NO_SKY_WORLD
     if (s.material == MAT_LEAVES && !s.traced) ambN *= mix(0.46, 1.10, smoothstep(0.62, 1.0, s.skyLight));
+#endif
     // (white on white has no shape without its creases: snow keeps more of them than the physics says)
     bool snowy = s.material == MAT_SNOW;
     vec3 aoColor = multiBounceAO(snowy ? pow(s.ao, 1.7) : s.ao, diffAlbedo * (snowy ? 0.45 : 1.0));
@@ -440,7 +461,7 @@ vec3 shadeSurface(Surface s, LightEnv env, ShadowInfo shadow, float cloudSh) {
 #endif
 
     // (a lamp matters more when the day is dark: nights, and the gloom of a storm)
-    block *= mix(1.35, 1.0 + 5.5 * rainStrength, gDayFactor);
+    block *= mix(1.35, 1.0 + 5.5 * rainSeen, gDayFactor);
     // How much of the day there is here. The game lets the light of the sky run in under a roof for fourteen blocks: by its account it is as bright in a covered lane, in a porch, in a garage as in the
     // field before it. The rays know better: they have counted what really comes in
     float dayHere = s.skyLight;
@@ -455,7 +476,7 @@ vec3 shadeSurface(Surface s, LightEnv env, ShadowInfo shadow, float cloudSh) {
     block *= mix(1.0, 0.22, gDayFactor * smoothstep(0.02, 0.30, gSunDir.y) * (1.0 - rainStrength) * sqr(dayHere));
     // Right next to a lamp the eye adapts on the spot: without that, at night exposure, everything
     // within two blocks of a torch would be burnt to plain white.
-    block /= 1.0 + maxOf(block) * stateFetch(STATE_EXPOSURE).r * (1.0 / 8.0);
+    block /= 1.0 + maxOf(block) * stateFetch(STATE_EXPOSURE).r * mix(1.0 / 8.0, 1.0 / AMID_WALL, amidLamps());
     if (s.material == MAT_LAVA) block = vec3(0.0);
     block *= 1.0 - 0.9 * s.emission;             // (what glows by itself is not lit by its own light again)
 
@@ -468,13 +489,19 @@ vec3 shadeSurface(Surface s, LightEnv env, ShadowInfo shadow, float cloudSh) {
         float sr = length(sd);
         float facing = saturate(dot(N, sd / max(sr, 1.0)) * 0.8 + 0.2);
 #ifdef WORLD_NETHER
-        ambient += HELL_STRIKE * gStrikeLand * aoColor * (0.05 + 1.5 * facing / (1.0 + sqr(sr / 62.0)));
+        // (it strikes in the open: a closed room of netherrack is not lit by it)
+        ambient += HELL_STRIKE * gStrikeLand * aoColor * (0.05 + 1.5 * facing / (1.0 + sqr(sr / 62.0))) * mix(0.06, 1.0, lavaSight(s.pos + s.flatNormal * 0.6, 2.5));
 #else
         ambient += STRIKE_COLOR * gStrikeLand * skyVis * aoColor * (0.16 + 2.4 * facing / (1.0 + sqr(sr / 330.0)));
 #endif
     }
 
     vec3 bounced = s.traced ? vec3(0.0) : s.indirect * INDIRECT_STRENGTH * mix(1.0, s.ao, 0.5);
+#ifndef NO_SKY_WORLD
+    // (melt swallows what falls on it from outside, and shines by itself: in full sun it was as pale as sand)
+    float lavaDay = smoothstep(0.15, 0.45, gDayFactor);
+    if (s.material == MAT_LAVA) diffAlbedo *= mix(1.0, LAVA_PALE, lavaDay);
+#endif
     vec3 color = diffAlbedo * (direct + ambient + block + minLight + bounced) + transmitted;
 #if DEBUG_VIEW > 0
     gDbgDirect = direct + transmitted / max(diffAlbedo, vec3(0.02));
@@ -540,6 +567,14 @@ vec3 shadeSurface(Surface s, LightEnv env, ShadowInfo shadow, float cloudSh) {
         float gain = min(6.5, 5.5 / max(stateFetch(STATE_EXPOSURE).r, 0.25));
         // (pale lamps reach white long before flames do: hold them back, or their texture is gone)
         gain /= 1.0 + (s.material == MAT_GLOW_FULL || s.material == MAT_GLOW_PARTIAL ? 2.6 : 0.5) * luminance(s.albedo);
+        // (once the eye is used to them, lamps have a colour: a sign behind coloured glass was a white one)
+        float held = mix(1.0, AMID_LAMP, amidLamps());
+#ifndef NO_SKY_WORLD
+        // (and lava has its own by day as well. On the edge of white it was a pale salmon, and nothing was to be seen of its streams. By night it stays as bright as it is until the eye has got
+        // used to it: held back from the start it would leave the picture dark, and the eye would open until the air over it was pink milk)
+        if (s.material == MAT_LAVA) held = min(held, mix(1.0, LAVA_HOLD, lavaDay));
+#endif
+        gain *= held;
         color += e * s.emission * gain * EMISSIVE_STRENGTH;
     }
     return color;

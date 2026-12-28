@@ -49,6 +49,7 @@ return n;
 #define MAT_DEFAULT 0
 #define MAT_LAVA 2
 #define MAT_LEAVES 3
+#define MAT_VINE 7
 #define MAT_STEM 10
 #define MAT_FIRE 20
 #define MAT_TORCH 21
@@ -95,7 +96,7 @@ if (m == MAT_UNLIT) return 1.0;
 #ifdef GLOWING_ORES
 if (m == MAT_ORE) return smoothstep(0.24, 0.55, sat) * smoothstep(0.25, 0.75, mx) * 0.40;
 #endif
-if (lightLevel > 0.3 && m == MAT_DEFAULT)
+if (lightLevel > 0.3 && (m == MAT_DEFAULT || m == MAT_VINE))
 return lightLevel * smoothstep(0.5, 0.95, mx) * 0.8;
 return 0.0;
 }
@@ -248,6 +249,7 @@ vec3 packN = vec3(0.0, 0.0, 1.0);
 vec2 sheet = vec2(textureSize(normals, 0)), whole = max(vSprite.zw - vSprite.xy, vec2(1e-7)), packQ = (vUv - vSprite.xy) / whole;
 float packFine = maxOf(max(abs(gradX), abs(gradY)) * sheet);
 bool photo = packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
+if (vMaterial == MAT_LAVA) photo = deepHere = false;
 Worn worn;
 worn.corner = worn.size = ivec2(1);
 worn.entry = 0u;
@@ -331,7 +333,7 @@ g.ao = ao;
 surfaceMaterial(g, col.rgb, molten, vLightLevel);
 if (ownLight) g.emission = 1.0;
 if (burning >= 0.0) { g.emission = burning; g.ao = 1.0; g.blockLight = 0.0; g.skyLight = 0.0; }
-bool hasNormalMap = false;
+bool hasNormalMap = false, ownSpec = false;
 #ifdef CARVED_FACES
 if (vCarve.w > 0.5 && !hasNormalMap) {
 vec3 T = normalize(vTangent.xyz - g.flatNormal * dot(vTangent.xyz, g.flatNormal));

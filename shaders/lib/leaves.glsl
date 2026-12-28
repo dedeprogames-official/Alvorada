@@ -54,9 +54,10 @@ vec4 renderFallingLeaves(vec3 rd, float dist, float pixelAngle, vec3 sunC, vec3 
     vec3 side = (stepDir * (cell - pos) + stepDir * 0.5 + 0.5) * inv;
     float far2 = min(dist, 30.0);
     for (int i = 0; i < STEPS; i++) {
-        vec3 h = hash33(cell + 5.0);
+        vec3 own = mod(cell, vec3(1000.0, 1560.0, 520.0));     // (the clock begins anew every hour, and the air has then moved by just so many cells: every leaf stays the one it was)
+        vec3 h = hash33(own + 5.0);
         if (h.x < many) {
-            vec3 h2 = hash33(cell + 63.0);
+            vec3 h2 = hash33(own + 63.0);
             float t = gTime * (0.8 + 0.5 * h.y) + h.z * 60.0;
             vec3 c = (cell + 0.5) * CELL + (h2 - 0.5) * 0.7 + vec3(sin(t) * 0.34, 0.10 * cos(2.0 * t), sin(t * 0.83 + 1.0) * 0.28);
             vec3 rel = c - origin;

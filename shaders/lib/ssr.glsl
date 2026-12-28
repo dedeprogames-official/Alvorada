@@ -66,20 +66,21 @@ vec3 traceScreen(vec3 P, vec3 R, float dither, int steps) {
 // beyond the left and right edge of the screen: a hillside that runs out of the picture goes on behind its frame.
 // (P: where the ray starts. What is nearer than that is something in front of the water, not behind it)
 vec3 reflectionMiss(vec3 P, vec3 Rw) {
-    vec3 Rv = worldDirToView(Rw);
-    vec3 env = envSample(normalize(vec3(Rw.x, max(Rw.y, -0.02), Rw.z)));
+    vec3 Rv = worldDirToView(Rw), onScreen = vec3(0.0);
+    float share = 0.0;                                      // (how much of it the picture itself answers: mostly all, and then nobody has to ask the map)
     if (Rv.z < -1e-4) {
         vec4 c = gbufferProjection * vec4(Rv, 0.0);
         vec2 vp = c.xy / c.w * 0.5 + 0.5 + taaJitterNdc() * 0.5;
         if (vp.y > 0.0 && vp.y < 1.0) {
             vec2 q = vec2(clamp(vp.x, 0.004, 0.996), vp.y);
             float dv = sceneDepth1uv(q);
-            vec3 onScreen = min(textureLod(SSR_SCENE, q, 0.0).rgb, vec3(24.0));        // keep the solar disc out
-            if (dv >= SKY_DEPTH) return mix(env, onScreen, edgeFade(vp));
-            if (linearDepth(dv) > -P.z) return mix(env, onScreen, 1.0 - smoothstep(0.10, 0.70, abs(vp.x - q.x)));
+            if (dv >= SKY_DEPTH) share = edgeFade(vp);
+            else if (linearDepth(dv) > -P.z) share = 1.0 - smoothstep(0.10, 0.70, abs(vp.x - q.x));
+            if (share > 0.0) onScreen = min(textureLod(SSR_SCENE, q, 0.0).rgb, vec3(24.0));        // keep the solar disc out
+            if (share >= 1.0) return onScreen;
         }
     }
-    return env;
+    return mix(envSample(normalize(vec3(Rw.x, max(Rw.y, -0.02), Rw.z))), onScreen, share);
 }
 
 // How much of what the last reflection showed was lamplight (0..1). By night the eye drains the colour out of everything dim that is not lit by a lamp (final.glsl): a
@@ -96,7 +97,7 @@ vec3 reflectionColor(vec3 P, vec3 Rw, float skyOcc, vec3 around, float dither, i
     if (hit.z < 0.98) {
         vec4 blocks = tracedMirror(viewToPlayer(P), Rw);
         miss = mix(miss, blocks.rgb, blocks.a);
-        gReflLamp = mix(gReflLamp, 1.0 - gDayFactor, blocks.a);
+        gReflLamp = mix(gReflLamp, gMirrorLamp * (1.0 - gDayFactor), blocks.a);
     }
 #endif
     if (hit.z > 0.0) {

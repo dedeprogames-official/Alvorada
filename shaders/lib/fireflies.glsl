@@ -58,7 +58,7 @@ vec3 renderFireflies(vec3 rd, float dist, float pixelAngle) {
                             else if (kind != 0u) done = true;
                         }
                         // (and over it the sky or a crown of leaves, but no roof)
-                        for (int k = 1; k <= 14 && ground; k += 1 + k / 5) if (voxelKind(texelFetch(voxelTex, v + ivec3(0, k, 0), 0).r) == VOX_SOLID) ground = false;
+                        for (int k = 1; k <= 14 && ground; k++) if (voxelKind(texelFetch(voxelTex, v + ivec3(0, k, 0), 0).r) == VOX_SOLID) ground = false;
                         // (they shun every lamp)
                         float shy = 1.0 - smoothstep(0.0004, 0.0030, luminance(textureLod(floodTexA, (vec3(v) + 0.5) / vec3(VOX_SIZE), 0.0).rgb));
                         if (air && ground && shy > 0.0) {
@@ -86,6 +86,7 @@ vec3 renderFireflies(vec3 rd, float dist, float pixelAngle) {
     const float CELL = 3.1;
     vec3 sum = vec3(0.0);
     vec3 rise = vec3(0.10, 0.23, -0.07);
+    vec3 hour = hourly(rise, CELL);
     vec3 base = eyePlace() - rise * mod(gTime, 3600.0);
     vec3 pos = base / CELL, cell = floor(pos);
     vec3 inv = 1.0 / (abs(rd) + 1e-5);
@@ -93,9 +94,9 @@ vec3 renderFireflies(vec3 rd, float dist, float pixelAngle) {
     vec3 side = (stepDir * (cell - pos) + stepDir * 0.5 + 0.5) * inv;
     float far2 = min(dist, 44.0);
     for (int i = 0; i < 24; i++) {
-        vec3 h = hash33(cell + 29.0);
+        vec3 own = mod(cell, hour), h = hash33(own + 29.0);
         if (h.x < 0.075) {
-            vec3 h2 = hash33(cell + 83.0);
+            vec3 h2 = hash33(own + 83.0);
             float t = gTime * (0.22 + 0.25 * h.y) + h.z * 90.0;
             vec3 c = (cell + 0.5) * CELL + (h2 - 0.5) * 1.9 + vec3(sin(t), 0.6 * sin(t * 1.3 + 2.0), cos(t * 0.8)) * 0.45;
             vec3 rel = c - base;

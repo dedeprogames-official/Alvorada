@@ -119,6 +119,7 @@ const uint VOX_TINT = 2u;
 const uint VOX_LIGHT = 8u;
 uint voxelKind(uint v) { return v >> 28; }
 float voxelLevel(uint v) { return float((v >> 24) & 15u) / 15.0; }
+bool voxelIsLeaf(uint v) { return (v >> 24) == ((VOX_TINT << 4) | 15u); }
 #if defined IRIS_FEATURE_CUSTOM_IMAGES && defined WORLD_OVERWORLD && (defined ROUND_CROWNS || defined SOFT_LAND || defined LEAVES_3D)
 #define SHAPES
 #endif
@@ -205,7 +206,7 @@ if (!insideVoxels(v)) return 1.0;
 uint q = texelFetch(voxelTex, ivec3(v), 0).r, k = voxelKind(q);
 if (k == VOX_STANDS) return voxelLevel(q) > 0.9 ? 0.0 : (voxelLevel(q) > 0.5 ? 0.20 : 0.46);
 if (k == VOX_LIGHT) return 0.46;
-if (k == VOX_TINT) return 0.40;
+if (k == VOX_TINT) return voxelIsLeaf(q) ? 0.40 : 0.0;
 #endif
 return 1.0;
 }

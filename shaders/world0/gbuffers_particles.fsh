@@ -470,6 +470,7 @@ vec2 c1 = (ip + 1.0 + w3 / g1 + 0.5) / res;
 return g0.y * (g0.x * waterTap(vec3(c0.x, c0.y, z)) + g1.x * waterTap(vec3(c1.x, c0.y, z)))
 + g1.y * (g0.x * waterTap(vec3(c0.x, c1.y, z)) + g1.x * waterTap(vec3(c1.x, c1.y, z)));
 }
+float gWaterOpen = 1.0;
 WaterSurface waterSurface(vec2 xz, float t, float dist, float pixelAngle, float cosView) {
 WaterSurface w;
 w.slope = vec2(0.0);
@@ -478,10 +479,11 @@ w.variance = 0.0;
 float foot = dist * pixelAngle / max(cosView, 0.06);
 vec2 there = xz + vec2(cameraPositionInt.xz) - mod(vec2(cameraPositionInt.xz), WATER_WRAP);
 float gust = noise2(there / 170.0 + t * 0.004) * 0.6 + noise2(there / 53.0 + 5.0 - t * 0.006) * 0.4;
-float gale = 1.0 + 0.45 * rainStrength + 0.75 * thunderStrength * rainStrength;
-float ruffle = mix(smoothstep(0.42, 0.80, gust), 1.0, 0.7 * rainStrength);
-float calm = (1.0 - SEA_HERE) * (1.0 - rainStrength);
-float asleep = stillNight * (1.0 - rainStrength);
+float storm = rainStrength * gWaterOpen;
+float gale = 1.0 + 0.45 * storm + 0.75 * thunderStrength * storm;
+float ruffle = mix(smoothstep(0.42, 0.80, gust), 1.0, 0.7 * storm);
+float calm = (1.0 - SEA_HERE) * (1.0 - storm);
+float asleep = stillNight * (1.0 - storm);
 const float scales[5] = float[5](10.0, 4.0, 1.0, 0.3125, 0.078125);
 const float weights[5] = float[5](0.095, 0.240, 0.460, 0.400, 0.170);
 for (int i = 0; i < 5; i++) {
@@ -643,11 +645,26 @@ return exp2((skyLight - 1.0) * 15.0 * COVER_FALL) * smoothstep(0.0, 0.25, skyLig
 #ifndef LEAF_GLOW
 #define LEAF_GLOW 0.70
 #endif
+#ifndef CROWN_SUN
+#define CROWN_SUN 0.28
+#endif
 #ifndef NEEDLE_GLOW
 #define NEEDLE_GLOW 0.48
 #endif
 #ifndef BLADE_GLOW
 #define BLADE_GLOW 0.60
+#endif
+#ifndef AMID_WALL
+#define AMID_WALL 3.2
+#endif
+#ifndef LAVA_HOLD
+#define LAVA_HOLD 0.40
+#endif
+#ifndef LAVA_PALE
+#define LAVA_PALE 0.30
+#endif
+#ifndef AMID_LAMP
+#define AMID_LAMP 0.36
 #endif
 vec4 flameLight(float heat, bool blue) {
 vec3 c = blue ? mix(mix(vec3(0.010, 0.11, 0.42), vec3(0.045, 0.50, 0.85), smoothstep(0.0, 0.45, heat)), vec3(0.50, 0.95, 1.00), smoothstep(0.45, 1.0, heat))
@@ -718,7 +735,7 @@ vec3 rest = vPlayerPos;
 gBroad = broadWater(rest.xz);
 #endif
 WaterSurface w = waterSurface(waterCoord(rest), gTime, dist, pixelAngle, abs(V.y));
-float drops = rainStrength * (1.0 - snowStorm);
+float drops = rainStrength * (1.0 - snowStorm) * gWaterOpen;
 if (drops > 0.01 && vLight.y > 0.85) {
 float fadeR = 1.0 - smoothstep(24.0, 56.0, dist);
 if (fadeR > 0.0) w.slope += waterRainRipples(waterCoord(vPlayerPos), gTime) * drops * fadeR;
@@ -751,11 +768,11 @@ waterAux = vec4(0.0);
 vec4 col = tex * vColor;
 float puff = 0.0, wide = 0.0;
 wide = length(dFdx(vPlayerPos)) / max(length(dFdx(vCorner)), 1e-6);
-#if defined REAL_SMOKE && defined IRIS_FEATURE_CUSTOM_IMAGES && !defined WORLD_END
+#if defined REAL_SMOKE && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS && !defined WORLD_END
 if (softened > 1.5 && wide > 0.45 && maxOf(tex.rgb) - minOf(tex.rgb) < 0.12) discard;
 #endif
 softened = min(softened, 1.0);
-puff = softened * (1.0 - smoothstep(0.07, 0.18, maxOf(vColor.rgb) - minOf(vColor.rgb))) * (tex.a > 0.02 ? 1.0 - smoothstep(0.07, 0.18, maxOf(tex.rgb) - minOf(tex.rgb)) : 1.0) * smoothstep(0.10, 0.20, wide) * float(isEyeInWater == 0);
+puff = softened * (1.0 - smoothstep(0.07, 0.18, maxOf(vColor.rgb) - minOf(vColor.rgb))) * (tex.a > 0.02 ? 1.0 - smoothstep(0.07, 0.18, maxOf(tex.rgb) - minOf(tex.rgb)) : 1.0) * max(smoothstep(0.10, 0.20, wide), smoothstep(0.03, 0.08, wide) * (1.0 - smoothstep(0.35, 0.55, maxOf(vColor.rgb)))) * float(isEyeInWater == 0);
 gl_FragDepth = gl_FragCoord.z;
 if (puff > 0.0) {
 float back = texelFetch(depthtex1, ivec2(gl_FragCoord.xy), 0).r;
@@ -779,6 +796,7 @@ float cs = cloudShadow(vPlayerPos, env.lightDir);
 float eye = max(stateFetch(STATE_EXPOSURE).r, 0.25);
 vec3 lampP = blockLightAt(vLight.x, vPlayerPos, vec3(0.0));
 lampP /= 1.0 + maxOf(lampP) * eye * (1.0 / 8.0);
+lampP *= mix(1.0, 0.40, puff);
 vec3 light = env.lightColor * sh.rgb * cs * 0.55 * skyVisibility(vLight.y)
 + shIrradiance(env.ambient, vec3(0.0, 1.0, 0.0)) * skyVisibility(vLight.y)
 + lampP

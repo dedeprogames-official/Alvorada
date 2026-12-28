@@ -187,6 +187,7 @@ return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
 }
 #define MAT_DEFAULT 0
 #define MAT_WATER 1
+#define MAT_LAVA 2
 #define MAT_LEAVES 3
 #define MAT_PLANT 4
 #define MAT_PLANT_LOWER 5
@@ -476,7 +477,7 @@ return vec2(gust * press, sin(a * 0.5 + late) * 0.6 + sin(b + 1.0) * 0.4);
 vec2 windWave(vec2 xz) { return windWaveAt(vec2(dot(xz, WIND_DIR), dot(xz, vec2(-WIND_DIR.y, WIND_DIR.x))), windGust(xz), frameTimeCounter - gWindBack); }
 vec3 wavingOffset(vec3 worldPos, int mat, bool top, float skyLight) {
 if (!matIsFoliage(mat)) return vec3(0.0);
-float t = gTime - gWindBack;
+float t = (gTime - gWindBack) * (mat == MAT_WATER_PLANT ? 0.6 : 1.0);
 float exposure = saturate(skyLight * 1.4 - 0.2);
 float storm = windStorm(), gust = windGust(worldPos.xz);
 vec2 wave = windWave(worldPos.xz);
@@ -498,7 +499,7 @@ if (mat == MAT_PLANT) amp = top ? 0.105 : 0.0;
 else if (mat == MAT_PLANT_LOWER) amp = top ? 0.060 : 0.0;
 else if (mat == MAT_PLANT_UPPER) amp = top ? 0.130 : 0.060;
 else if (mat == MAT_VINE) amp = 0.022;
-else if (mat == MAT_WATER_PLANT) { amp = 0.055; gust = 1.0; storm = 1.0; exposure = 1.0; t *= 0.6; wave = vec2(0.55 + 0.45 * f3, 0.0); }
+else if (mat == MAT_WATER_PLANT) { amp = 0.050; gust = 1.0; storm = 1.0; exposure = 1.0; wave = vec2(0.50 * sin(t * 1.15 + worldPos.y * 0.95 + worldPos.x * 0.31), 0.90 * sin(t * 0.83 + worldPos.y * 1.20 + worldPos.z * 0.27)); }
 else if (mat == MAT_LILY) { amp = 0.0; }
 else if (mat == MAT_STEM) amp = top ? 0.022 : 0.012;
 float tremble = 0.35 + 0.65 * min(gust, 1.2);
@@ -526,6 +527,7 @@ layout(r32ui) uniform uimage2D carveDirImg;
 void smokeReport(vec3 middle, float sky, uint kind) {
 if (max(abs(middle.x), abs(middle.z)) > 250.0) return;
 ivec3 c = ivec3(floor(middle + cameraPositionFract)) + cameraPositionInt;
+if (c.y < -64 || c.y > 447) return;
 uint h = uint(c.x) * 0x9E3779B1u ^ uint(c.y) * 0x85EBCA77u ^ uint(c.z) * 0xC2B2AE3Du;
 h ^= h >> 15;
 imageStore(carveDirImg, smokeCell(int((h * 0x2C1B3C6Du) >> 21), frameCounter), uvec4(smokePack(c, sky, kind)));
@@ -574,7 +576,7 @@ float flame = smoothstep(0.25, 0.45, col.g) * step(0.9, col.r) * (1.0 - smoothst
 col = mix(col, vec3(1.0, 0.44, 0.13), 0.82 * flame);
 v = voxelPack(VOX_LIGHT, at_midBlock.w / 15.0, bright, col);
 } else if (mat == MAT_WATER) {
-v = voxelPack(VOX_TINT, 0.0, 0.0, vec3(0.72, 0.93, 0.98));
+v = voxelPack(VOX_TINT, 0.0, saturate(((gl_TextureMatrix[1] * gl_MultiTexCoord1).y - 1.0 / 32.0) * (32.0 / 30.0)), vec3(0.72, 0.93, 0.98));
 } else if (mat == MAT_LEAVES) {
 vec3 leaf = srgbToLinear(textureLod(gtexture, mc_midTexCoord, 3.0).rgb * gl_Color.rgb);
 float m = max(maxOf(leaf), 1e-3);
@@ -594,7 +596,10 @@ v = voxelPack(VOX_STANDS, lies ? 1.0 : 0.8, 0.0, vec3(0.0));
 }
 } else {
 int grows = growsAs(mc_Entity.x);
-if (grows == GROWS_SOFT || grows == GROWS_DOUBLE || grows == GROWS_WOODY || grows >= GROWS_FERN || mat == MAT_STEM) v = voxelPack(VOX_STANDS, 0.0, 0.0, vec3(0.0));
+if (grows == GROWS_SOFT || grows == GROWS_DOUBLE || grows == GROWS_WOODY || grows >= GROWS_FERN || mat == MAT_STEM) {
+bool carpet = mat == MAT_STEM && gl_Normal.y > 0.9 && at_midBlock.y > 18.0 && minOf(abs(at_midBlock.xz)) > 27.0;
+v = voxelPack(VOX_STANDS, carpet ? 1.0 : 0.0, 0.0, vec3(0.0));
+}
 }
 if (v != 0u) imageAtomicMax(voxelImg, ivec3(c), v);
 }
@@ -654,6 +659,9 @@ if (vMaterial >= MAT_PLANT && vMaterial <= MAT_PLANT_UPPER) {
 vec3 playerPos = (shadowModelViewInverse * vec4(sv, 1.0)).xyz;
 sv = (shadowModelView * vec4(grassBend(playerPos, at_midBlock.xyz / 64.0, vMaterial), 1.0)).xyz;
 }
+#endif
+#if defined LAVA_WAVES && !defined SHADOW_BODIES
+if (vMaterial == MAT_LAVA && gl_Normal.y > 0.5) sv += mat3(shadowModelView) * vec3(0.0, -0.07 - 0.55 * LAVA_WAVE_HEIGHT, 0.0);
 #endif
 vPlayerPos = (shadowModelViewInverse * vec4(sv, 1.0)).xyz;
 vec4 clip = gl_ProjectionMatrix * vec4(sv, 1.0);

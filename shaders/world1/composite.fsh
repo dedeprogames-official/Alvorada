@@ -49,7 +49,12 @@ uniform float inSwamp;
 uniform float inDesert;
 uniform float inOcean;
 uniform float inJungle;
+#ifdef NO_SKY_WORLD
+const float inCave = 0.0;
+#else
 uniform float inCave;
+#endif
+#define rainSeen (rainStrength * (1.0 - inCave))
 const float PI = 3.14159265358979;
 const float TAU = 6.28318530717959;
 #define saturate(x) clamp(x, 0.0, 1.0)
@@ -331,6 +336,11 @@ return (1.0 - g2) / (4.0 * PI * pow(max(1.0 + g2 - 2.0 * g * c, 1e-5), 1.5));
 #ifndef SKY_GLOW_G
 #define SKY_GLOW_G 0.87
 #endif
+vec3 atmSkyGain(float muS) {
+float dip = clamp(-muS, 0.0, 0.15);
+vec3 blueHour = mix(vec3(1.0), vec3(0.58, 0.92, 1.22), smoothstep(0.015, 0.10, dip));
+return SKY_BRIGHTNESS * exp(30.0 * dip) * blueHour;
+}
 vec3 stateFetch(int i);
 #ifndef SUN_SIDE
 #define SUN_SIDE 1.0
@@ -358,6 +368,7 @@ const int STATE_EXPOSURE = 7;
 vec3 stateFetch(int i) {
 return texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(i, 0), 0).rgb;
 }
+float amidLamps() { return saturate(texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(STATE_EXPOSURE, 0), 0).a * 2.0 - 2.0); }
 const int RIM_BINS = 128;
 vec2 rimFetch(int i) {
 i &= RIM_BINS - 1;
@@ -624,7 +635,7 @@ float zPerMetre = 0.5 * SHADOW_Z_SCALE * abs(shadowProjection[2][2]);
 float uvPerMetre = 0.5 * abs(shadowProjection[0][0]) / f;
 float tanTheta = min(slope / max(abs(NoL), 0.05), 4.0);
 float rot = noise.x * TAU;
-float searchWorld = clamp(0.30 * SHADOW_SOFTNESS + texel * 1.5, texel * 2.0, 1.2);
+float searchWorld = clamp(0.30 * SHADOW_SOFTNESS * mix(1.0, 3.0, rainStrength) + texel * 1.5, texel * 2.0, mix(1.2, 2.1, rainStrength));
 float blk = 0.0;
 float blkN = 0.0;
 vec2 leaf = vec2(0.0);
@@ -825,7 +836,7 @@ vec3 heldLightColor(int id) {
 if (id == 10024) return vec3(0.20, 0.85, 1.00);
 if (id == 10025) return vec3(1.00, 0.12, 0.04);
 if (id == 10034) return vec3(0.30, 1.00, 0.34);
-if (id == 10050) return vec3(0.70, 0.95, 1.00);
+if (id == 10050 || id == 10057) return vec3(0.70, 0.95, 1.00);
 if (id == 10051) return vec3(0.55, 1.00, 0.45);
 if (id == 10052) return vec3(1.00, 0.62, 0.92);
 if (id == 10054) return vec3(1.00, 0.36, 0.08);
@@ -945,13 +956,15 @@ float i = floor(p.y), f = fract(p.y);
 f = f * f * (3.0 - 2.0 * f);
 return mix(noise2(p.xz + i * vec2(37.0, 17.0)), noise2(p.xz + (i + 1.0) * vec2(37.0, 17.0)), f);
 }
+vec4 fogShadow(vec3 p, out float waterDepth);
+const float SPRAY_TOP = 9.0 * max(SHORE_WAVE_HEIGHT, 1.0);
 vec4 wallSpray(vec3 rd, float tEnd, vec3 sun, vec3 sky, float t, float dither) {
 float lvl = 62.9 - cameraPosition.y;
 float ta = 0.25, tb = min(tEnd, 56.0);
 if (abs(rd.y) > 1e-4) {
-float a = (lvl - 0.4) / rd.y, b = (lvl + 9.0) / rd.y;
+float a = (lvl - 0.4) / rd.y, b = (lvl + SPRAY_TOP) / rd.y;
 ta = max(ta, min(a, b)); tb = min(tb, max(a, b));
-} else if (lvl > 0.4 || lvl < -9.0) return vec4(0.0);
+} else if (lvl > 0.4 || lvl < -SPRAY_TOP) return vec4(0.0);
 if (tb <= ta) return vec4(0.0);
 if (!surfNear()) return vec4(0.0);
 vec3 S = vec3(0.0); float T = 1.0;
@@ -999,7 +1012,8 @@ dens = wall * (sheet * (0.35 + 1.2 * strands) * 3.2 + cloud * drops * 4.5 + clou
 if (dens <= 0.002) continue;
 float sigma = dens * 2.4, Ts = exp(-sigma * dt);
 float fwd = 0.45 + 0.9 * pow(saturate(dot(rd, gLightDir) * 0.5 + 0.5), 6.0);
-vec3 lit = sun * fwd * 0.62 + sky * 0.85;
+float under;
+vec3 lit = sun * fogShadow(p, under).rgb * (cloudShadow(p, gLightDir) * fwd * 0.62) + sky * 0.85;
 S += T * lit * (1.0 - Ts);
 T *= Ts;
 if (T < 0.02) break;
@@ -1070,7 +1084,7 @@ if (m == MAT_UNLIT) return 1.0;
 #ifdef GLOWING_ORES
 if (m == MAT_ORE) return smoothstep(0.24, 0.55, sat) * smoothstep(0.25, 0.75, mx) * 0.40;
 #endif
-if (lightLevel > 0.3 && m == MAT_DEFAULT)
+if (lightLevel > 0.3 && (m == MAT_DEFAULT || m == MAT_VINE))
 return lightLevel * smoothstep(0.5, 0.95, mx) * 0.8;
 return 0.0;
 }
@@ -1245,11 +1259,26 @@ return lc * PI * NoL * D * Vis * F;
 #ifndef LEAF_GLOW
 #define LEAF_GLOW 0.70
 #endif
+#ifndef CROWN_SUN
+#define CROWN_SUN 0.28
+#endif
 #ifndef NEEDLE_GLOW
 #define NEEDLE_GLOW 0.48
 #endif
 #ifndef BLADE_GLOW
 #define BLADE_GLOW 0.60
+#endif
+#ifndef AMID_WALL
+#define AMID_WALL 3.2
+#endif
+#ifndef LAVA_HOLD
+#define LAVA_HOLD 0.40
+#endif
+#ifndef LAVA_PALE
+#define LAVA_PALE 0.30
+#endif
+#ifndef AMID_LAMP
+#define AMID_LAMP 0.36
 #endif
 float gLampShare = 0.0;
 #if DEBUG_VIEW > 0
@@ -1306,6 +1335,7 @@ if (tuft) lambert *= mix(1.0, 0.30, smoothstep(-0.10, 0.80, dot(-s.view, L)));
 vec3 direct = lc * vis * lambert;
 vec3 transmitted = vec3(0.0);
 float against = s.material == MAT_LEAVES || s.material == MAT_VINE ? CROWN_SHAPE * smoothstep(0.10, 0.72, dot(-s.view, L)) * (1.0 - smoothstep(0.36, 0.78, L.y)) : 0.0;
+if (s.material == MAT_LEAVES || s.material == MAT_VINE) direct *= 1.0 + CROWN_SUN * mix(0.35, 1.0, smoothstep(16.0, 64.0, length(s.pos))) * (1.0 - against) * gDayFactor * (1.0 - rainStrength);
 #ifdef SUBSURFACE_SCATTERING
 if (s.sss > 0.0) {
 bool crownLeaf = s.material == MAT_LEAVES;
@@ -1345,7 +1375,9 @@ ambN *= mix(vec3(1.0), s.albedo / max(luminance(s.albedo), 1e-3), 0.40);
 if (s.sss > 0.0) ambN = mix(ambN, fillUp * ambientGain, 0.45 * s.sss);
 if (s.material == MAT_LEAVES || s.material == MAT_VINE) ambN *= 1.0 + mix(0.42, 0.18, gDayFactor) * (1.0 - smoothstep(0.10, 0.45, luminance(s.albedo)));
 ambN *= 1.0 - 0.42 * against;
+#ifndef NO_SKY_WORLD
 if (s.material == MAT_LEAVES && !s.traced) ambN *= mix(0.46, 1.10, smoothstep(0.62, 1.0, s.skyLight));
+#endif
 bool snowy = s.material == MAT_SNOW;
 vec3 aoColor = multiBounceAO(snowy ? pow(s.ao, 1.7) : s.ao, diffAlbedo * (snowy ? 0.45 : 1.0));
 #ifdef NO_SKY_WORLD
@@ -1391,14 +1423,14 @@ vec3 heldHue = blockLightHued(hl, vec3(1.0), 0.0);
 block += heldHue * facing * mix(vec3(1.0), aoColor, 0.5);
 }
 #endif
-block *= mix(1.35, 1.0 + 5.5 * rainStrength, gDayFactor);
+block *= mix(1.35, 1.0 + 5.5 * rainSeen, gDayFactor);
 float dayHere = s.skyLight;
 #ifndef NO_SKY_WORLD
 if (s.traced) dayHere *= mix(0.40, 1.0, smoothstep(0.03, 0.50, luminance(s.indirect) / max(luminance(fillUp), 1e-5)));
 #endif
 block *= 1.0 + mix(2.4, 0.35, inCave) * gDayFactor * (1.0 - smoothstep(0.12, 0.86, dayHere));
 block *= mix(1.0, 0.22, gDayFactor * smoothstep(0.02, 0.30, gSunDir.y) * (1.0 - rainStrength) * sqr(dayHere));
-block /= 1.0 + maxOf(block) * stateFetch(STATE_EXPOSURE).r * (1.0 / 8.0);
+block /= 1.0 + maxOf(block) * stateFetch(STATE_EXPOSURE).r * mix(1.0 / 8.0, 1.0 / AMID_WALL, amidLamps());
 if (s.material == MAT_LAVA) block = vec3(0.0);
 block *= 1.0 - 0.9 * s.emission;
 vec3 minLight = vec3(0.60, 0.72, 1.0) * 0.0042 * MIN_LIGHT * aoColor;
@@ -1410,6 +1442,10 @@ float facing = saturate(dot(N, sd / max(sr, 1.0)) * 0.8 + 0.2);
 ambient += STRIKE_COLOR * gStrikeLand * skyVis * aoColor * (0.16 + 2.4 * facing / (1.0 + sqr(sr / 330.0)));
 }
 vec3 bounced = s.traced ? vec3(0.0) : s.indirect * INDIRECT_STRENGTH * mix(1.0, s.ao, 0.5);
+#ifndef NO_SKY_WORLD
+float lavaDay = smoothstep(0.15, 0.45, gDayFactor);
+if (s.material == MAT_LAVA) diffAlbedo *= mix(1.0, LAVA_PALE, lavaDay);
+#endif
 vec3 color = diffAlbedo * (direct + ambient + block + minLight + bounced) + transmitted;
 #if DEBUG_VIEW > 0
 gDbgDirect = direct + transmitted / max(diffAlbedo, vec3(0.02));
@@ -1453,6 +1489,11 @@ if (s.emission > 0.0) {
 vec3 e = s.albedo * (0.6 + 0.4 * s.albedo / max(maxOf(s.albedo), 1e-3));
 float gain = min(6.5, 5.5 / max(stateFetch(STATE_EXPOSURE).r, 0.25));
 gain /= 1.0 + (s.material == MAT_GLOW_FULL || s.material == MAT_GLOW_PARTIAL ? 2.6 : 0.5) * luminance(s.albedo);
+float held = mix(1.0, AMID_LAMP, amidLamps());
+#ifndef NO_SKY_WORLD
+if (s.material == MAT_LAVA) held = min(held, mix(1.0, LAVA_HOLD, lavaDay));
+#endif
+gain *= held;
 color += e * s.emission * gain * EMISSIVE_STRENGTH;
 }
 return color;
@@ -1523,13 +1564,17 @@ else T *= voxelTint(v);
 }
 return -1.0;
 }
+vec3 gLampOnFace = vec3(0.0);
 vec3 lightOnFace(vec3 hit, vec3 face, Around a) {
 float NoL = dot(face, gLightDir);
 vec3 E = a.up * (0.60 + 0.26 * face.y) + a.sun * 0.035;
 if (NoL > 0.0) E += a.sun * sampleShadowSimple(hit).rgb * (NoL * cloudShadow(hit, gLightDir));
-return E + voxelLight(hit + face * 0.5) * 0.9;
+gLampOnFace = voxelLight(hit + face * 0.5) * 0.9;
+return E + gLampOnFace;
 }
+float gMirrorLamp = 0.0;
 vec4 tracedMirror(vec3 p, vec3 D) {
+gMirrorLamp = 0.0;
 float share = tracedShare(p);
 if (share <= 0.0) return vec4(0.0);
 vec3 face, T;
@@ -1545,6 +1590,8 @@ vec3 L;
 if (voxelKind(v) == VOX_LIGHT) L = voxelColor(v) * voxelLevel(v) * min(5.0, mix(4.0, 1.4, gDayFactor) / max(stateFetch(STATE_EXPOSURE).r, 0.25));
 else if (voxelIsLeaf(v)) L = c * a.up * 1.3;
 else L = c * lightOnFace(hit, face, a);
+if (voxelKind(v) == VOX_LIGHT) gMirrorLamp = 1.0;
+else if (!voxelIsLeaf(v)) gMirrorLamp = saturate(luminance(c * gLampOnFace) / max(luminance(L), 1e-9));
 return vec4(T * L, share * tracedShare(hit));
 }
 #endif
@@ -1595,20 +1642,21 @@ t += stepLen;
 return vec3(0.0);
 }
 vec3 reflectionMiss(vec3 P, vec3 Rw) {
-vec3 Rv = worldDirToView(Rw);
-vec3 env = envSample(normalize(vec3(Rw.x, max(Rw.y, -0.02), Rw.z)));
+vec3 Rv = worldDirToView(Rw), onScreen = vec3(0.0);
+float share = 0.0;
 if (Rv.z < -1e-4) {
 vec4 c = gbufferProjection * vec4(Rv, 0.0);
 vec2 vp = c.xy / c.w * 0.5 + 0.5 + taaJitterNdc() * 0.5;
 if (vp.y > 0.0 && vp.y < 1.0) {
 vec2 q = vec2(clamp(vp.x, 0.004, 0.996), vp.y);
 float dv = sceneDepth1uv(q);
-vec3 onScreen = min(textureLod(SSR_SCENE, q, 0.0).rgb, vec3(24.0));
-if (dv >= SKY_DEPTH) return mix(env, onScreen, edgeFade(vp));
-if (linearDepth(dv) > -P.z) return mix(env, onScreen, 1.0 - smoothstep(0.10, 0.70, abs(vp.x - q.x)));
+if (dv >= SKY_DEPTH) share = edgeFade(vp);
+else if (linearDepth(dv) > -P.z) share = 1.0 - smoothstep(0.10, 0.70, abs(vp.x - q.x));
+if (share > 0.0) onScreen = min(textureLod(SSR_SCENE, q, 0.0).rgb, vec3(24.0));
+if (share >= 1.0) return onScreen;
 }
 }
-return env;
+return mix(envSample(normalize(vec3(Rw.x, max(Rw.y, -0.02), Rw.z))), onScreen, share);
 }
 float gReflLamp = 0.0;
 vec3 reflectionColor(vec3 P, vec3 Rw, float skyOcc, vec3 around, float dither, int steps) {
@@ -1619,7 +1667,7 @@ vec3 hit = traceScreen(P, worldDirToView(Rw), dither, steps);
 if (hit.z < 0.98) {
 vec4 blocks = tracedMirror(viewToPlayer(P), Rw);
 miss = mix(miss, blocks.rgb, blocks.a);
-gReflLamp = mix(gReflLamp, 1.0 - gDayFactor, blocks.a);
+gReflLamp = mix(gReflLamp, gMirrorLamp * (1.0 - gDayFactor), blocks.a);
 }
 #endif
 if (hit.z > 0.0) {
@@ -1641,12 +1689,30 @@ return miss;
 #ifndef AIR_NEAR_SUN
 #define AIR_NEAR_SUN 0.75
 #endif
+float layerPath(float y, float mu, float t, float h0, float H) {
+if (abs(mu) < 1e-4) return t * exp(-max(y - h0, 0.0) / H);
+float sc = (h0 - y) / mu;
+float below, a = 0.0, b = t;
+if (mu > 0.0) { below = clamp(sc, 0.0, t); a = below; }
+else { below = t - clamp(sc, 0.0, t); b = t - below; }
+float above = b > a ? H / mu * (exp(-(y + mu * a - h0) / H) - exp(-(y + mu * b - h0) / H)) : 0.0;
+return below + max(above, 0.0);
+}
 #ifndef AIR_GLOW
 #define AIR_GLOW 0.95
 #endif
+vec3 airSunTint() {
+float s = (1.0 - smoothstep(0.16, 0.72, gSunDir.y)) * smoothstep(-0.05, 0.02, gSunDir.y) * (1.0 - rainStrength);
+float low = (1.0 - smoothstep(0.10, 0.45, gSunDir.y)) * s;
+float gold = (1.0 - smoothstep(0.30, 0.98, gSunDir.y)) * smoothstep(-0.05, 0.02, gSunDir.y) * (1.0 - rainStrength);
+return mix(vec3(1.0), vec3(1.20, 1.0, 0.66), max(gold, s)) * mix(1.0, AIR_GLOW, s) * mix(1.0, 1.10, low);
+}
 #ifndef VALLEY_AIR
 #define VALLEY_AIR 1.0
 #endif
+float valleyFloor() {
+return min(clamp(cameraPosition.y - 14.0, 63.0, 84.0), cameraPosition.y - 2.0);
+}
 #ifndef BODY_LOW
 #define BODY_LOW 0.0016
 #endif
@@ -1692,12 +1758,59 @@ return miss;
 #ifndef SKYLIT_SHADE
 #define SKYLIT_SHADE 0.10
 #endif
+#ifndef SKYLIT_SUN
+#define SKYLIT_SUN vec3(1.06, 1.00, 0.94)
+#endif
 #ifndef SKYLIT_HUE
 #define SKYLIT_HUE vec3(0.22, 0.64, 1.10)
 #endif
+float litAgainst(float cosSun) { return smoothstep(-0.30, 0.45, cosSun) * (1.0 - smoothstep(0.34, 0.62, gSunDir.y)); }
 #ifndef AIR_SEA
 #define AIR_SEA 1.0
 #endif
+#ifndef LIT_AIR
+#define LIT_AIR 0.0032
+#endif
+#ifndef LIT_FILL
+#define LIT_FILL 1.0
+#endif
+#ifndef LIT_TAKES
+#define LIT_TAKES 0.70
+#endif
+#ifndef LIT_HIGH
+#define LIT_HIGH 10.0
+#endif
+#ifndef LIT_FROM
+#define LIT_FROM 30.0
+#endif
+#ifndef LIT_FULL
+#define LIT_FULL 105.0
+#endif
+#ifndef LIT_FAR
+#define LIT_FAR vec3(0.80, 0.98, 1.20)
+#endif
+#ifndef LIT_REACH
+#define LIT_REACH 75.0
+#endif
+#ifndef LIT_PEARL
+#define LIT_PEARL 0.62
+#endif
+float litAir() {
+float up = smoothstep(-0.10, 0.12, gSunDir.y), noon = smoothstep(0.55, 0.95, gSunDir.y);
+return LIT_AIR * up * mix(1.0, 0.72, noon) * AIR_BODY * M_AIR * (1.0 - rainStrength) * (1.0 - 0.75 * inDesert) * (1.0 - 0.85 * inJungle) * (1.0 - 0.60 * inSwamp);
+}
+float litPhase(float cosT) { float p = mix(phaseHG(cosT, 0.76), phaseHG(cosT, 0.30), 0.42); return LIT_FILL * 0.0796 + 0.60 * p / (1.0 + BODY_KNEE * p); }
+vec3 litSunlight(vec3 E, float cosT) { vec3 g = airSunTint(); return E * mix(vec3(1.0), mix(vec3(1.0), g / luminance(g), 0.70 * (1.0 - rainStrength)), 0.30) * litPhase(cosT); }
+vec3 litSkylight(vec3 amb) { return mix(amb, vec3(luminance(amb)) * vec3(1.05, 1.00, 1.03), LIT_PEARL); }
+vec3 litTone(float t) { return mix(vec3(1.0), LIT_FAR, smoothstep(60.0, 180.0, t)); }
+vec4 litAirPath(vec3 from, vec3 dir, float len, float off, vec3 amb) {
+float now = litAir() * (1.0 - litAgainst(dot(dir, gSunDir)));
+if (now < 1e-6) return vec4(0.0, 0.0, 0.0, 1.0);
+float y = from.y - valleyFloor(), m = off + 0.5 * len;
+float tau = now * (0.76 * layerPath(y, dir.y, len, 1.5, LIT_HIGH * 1.4427) + 0.24 * layerPath(y, dir.y, len, 0.0, 66.4)) * smoothstep(LIT_FROM, LIT_FULL, m) * exp(-m / LIT_REACH);
+vec3 E = stateFetch(STATE_LIGHT) * PI * atmSkyGain(gSunDir.y);
+return vec4((litSunlight(E, dot(dir, gLightDir)) * 0.85 + litSkylight(amb)) * litTone(m) * tau, exp(-tau * LIT_TAKES));
+}
 const float FAR_SEA_LEVEL = 62.9;
 #ifndef MIST_SUN
 #define MIST_SUN 0.33
@@ -1825,13 +1938,16 @@ if (edge > 0.98) return vec4(1.0);
 vec3 sp = shadowDistort(clip) * 0.5 + 0.5;
 float v1 = texture(shadowtex1HW, sp);
 vec3 light = vec3(v1);
+if (v1 <= 0.01) return vec4(light, v1);
 float v0 = texture(shadowtex0HW, sp);
 if (v0 < v1 - 0.01) {
 if (textureLod(shadowcolor1, sp.xy, 0.0).r > 0.5) {
 float z0 = textureLod(shadowtex0, sp.xy, 0.0).r;
 waterDepth = max(sp.z - z0, 0.0) / (0.5 * SHADOW_Z_SCALE * abs(shadowProjection[2][2]));
 } else {
+#ifdef COLORED_SHADOWS
 light = v1 * mix(textureLod(shadowcolor0, sp.xy, 0.0).rgb, vec3(1.0), v0);
+#endif
 }
 }
 return vec4(light, v1);
@@ -1841,8 +1957,11 @@ vec3 sunInWater(vec3 p, vec3 L, vec3 sunlight, float clear, out float wd) {
 vec4 sh = fogShadow(p, wd);
 vec3 sun = sunlight * sh.rgb * cloudShadow(p, L) * 0.97;
 if (wd > 0.0) {
-vec2 top = waterCoord(p + L * wd);
-sun *= waterTransmittance(wd * 0.80 * clear) * mix(1.0, waterCaustics(top, gTime, wd), 0.6);
+float ly = max(L.y, 0.02), down = wd * ly, cosW = sqrt(1.0 - (1.0 - ly * ly) / (WATER_IOR * WATER_IOR));
+bool tank = clear < 0.999;
+float path = tank ? wd : down / cosW;
+vec2 top = waterCoord(p + (tank ? L : normalize(vec3(L.x / WATER_IOR, cosW, L.z / WATER_IOR))) * path);
+sun *= waterTransmittance(path * 0.80 * clear) * mix(1.0, waterCaustics(top, gTime, tank ? wd : down), 0.6) * (tank ? 1.0 : ly / cosW);
 float sw = noise2(top * 0.27 + vec2(gTime * 0.11, -gTime * 0.07)) * 0.60
 + noise2(top * 0.71 - vec2(gTime * 0.16, gTime * 0.10)) * 0.40;
 float shaft = smoothstep(0.40, 0.74, sw);
@@ -1952,7 +2071,7 @@ vec3 hue = mix(vec3(1.0), clamp(tint / TINT_REF, 0.25, 4.0), WATER_BIOME_TINT);
 hue /= max(luminance(hue), 0.3);
 #ifdef SHORE_ON
 gBroad = broadWater(Pw.xz);
-if (distW > far) rough = max(rough, 0.085 * gBroad * (1.0 - 0.6 * stillNight) * (1.0 - rainStrength));
+if (distW > far * 0.8) rough = max(rough, 0.085 * gBroad * (1.0 - 0.6 * stillNight) * (1.0 - rainStrength) * smoothstep(far * 0.8, far * 1.3, distW));
 #endif
 vec3 scat = WATER_SCATTER * hue;
 float dOpaque = sceneDepth1(px);
@@ -1974,12 +2093,17 @@ if (below || dist1 > distW) { ruv = tuv; distO = dist1; }
 }
 #endif
 vec3 behind = textureLod(colortex0, ruv, 0.0).rgb;
-if (!below) {
 float blurPx = clamp((max(distO - distW, 0.0) - 2.5) * 0.45, 0.0, 4.0);
+if (!below && blurPx > 0.0) {
 vec2 bt = viewTexel() * blurPx;
-behind = (behind * 2.0
-+ textureLod(colortex0, ruv + vec2(bt.x, 0.0), 0.0).rgb + textureLod(colortex0, ruv - vec2(bt.x, 0.0), 0.0).rgb
-+ textureLod(colortex0, ruv + vec2(0.0, bt.y), 0.0).rgb + textureLod(colortex0, ruv - vec2(0.0, bt.y), 0.0).rgb) / 6.0;
+vec3 sum = behind * 2.0;
+float parts = 2.0;
+for (int k = 0; k < 4; k++) {
+vec2 at = ruv + bt * vec2(k < 2 ? (k == 0 ? 1.0 : -1.0) : 0.0, k < 2 ? 0.0 : (k == 2 ? 1.0 : -1.0));
+float zt = sceneDepth1uv(at);
+if (zt >= SKY_DEPTH || length(screenToView(at, zt)) > distW) { sum += textureLod(colortex0, at, 0.0).rgb; parts += 1.0; }
+}
+behind = sum / parts;
 }
 vec4 sh = sampleShadowSimple(Pw + vec3(0.0, 0.05, 0.0));
 float cs = cloudShadow(Pw, L);
@@ -2040,10 +2164,11 @@ if (skyOcc > 0.02) {
 vec3 Rm = reflect(rd, pane ? Nw : normalize(Nw + vec3(noise.x - 0.5, 0.0, noise.y - 0.5) * (0.06 + sigma)));
 if (!pane && Rm.y < 0.02) { Rm.y = 0.02; Rm = normalize(Rm); }
 blocks = tracedMirror(Pw + (pane ? Nw * 1.2 : vec3(0.0, 0.17, 0.0)), Rm);
-blocks.rgb *= min(1.0, mix(1.2, 1e4, gDayFactor) / max(maxOf(blocks.rgb) * max(stateFetch(STATE_EXPOSURE).r, 0.25), 1e-4));
+blocks.rgb *= min(1.0, 1.2 * pow(8000.0, gDayFactor) / max(maxOf(blocks.rgb) * max(stateFetch(STATE_EXPOSURE).r, 0.25), 1e-4));
 }
 #endif
 float wSum = 0.0;
+vec3 ambHere = stateEnvSH().c0 * 0.282095;
 for (int k = 0; k < TAPS; k++) {
 float g1 = gaussQuantile(clamp((float(k) + noise.x) / float(TAPS), 0.03, 0.97));
 float g2 = gaussQuantile(clamp(fract(noise.y + float(k) * 0.618034), 0.03, 0.97));
@@ -2054,20 +2179,23 @@ float vis = nv / max(falling ? dot(n, Nw) : n.y, 0.2);
 float Fk = fresnelSchlick(nv, WATER_F0);
 vec3 Rk = reflect(rd, n);
 if (!pane && Rk.y < 0.015) { Rk.y = 0.015 + abs(Rk.y) * 0.4; Rk = normalize(Rk); }
-vec3 ck = reflectionMiss(Pv, Rk) * (skyOcc * (pane ? 0.35 : 1.0));
+vec3 ck = skyOcc <= 0.0 ? vec3(0.0) : reflectionMiss(Pv, Rk) * (skyOcc * (pane ? 0.35 : 1.0));
 if (rainbowAmount() > 0.003) ck = throughRainbow(ck, Rk, 1e5, stateFetch(STATE_LIGHT) * skyOcc);
 #ifdef TRACED_MIRROR
 ck = mix(ck, blocks.rgb, blocks.a);
 #endif
 vec3 hit = traceScreen(Pv, worldDirToView(Rk), fract(noise.w + float(k) * 0.754878), SSR_STEPS);
 #ifdef TRACED_MIRROR
-float lampK = blocks.a * (1.0 - gDayFactor);
+float lampK = blocks.a * gMirrorLamp * (1.0 - gDayFactor);
 #else
 float lampK = 0.0;
 #endif
 if (hit.z > 0.0) {
 vec4 seen = textureLod(colortex0, hit.xy, 0.0);
-seen.rgb *= min(1.0, mix(2.2, 1e4, gDayFactor) / max(maxOf(seen.rgb) * max(stateFetch(STATE_EXPOSURE).r, 0.25), 1e-4));
+seen.rgb *= min(1.0, 2.2 * pow(4500.0, gDayFactor) / max(maxOf(seen.rgb) * max(stateFetch(STATE_EXPOSURE).r, 0.25), 1e-4));
+#if defined VOLUMETRIC_AIR && defined VOLUMETRIC_FOG && !defined NO_SKY_WORLD
+if (!pane) { vec4 between = litAirPath(Pw + cameraPosition, Rk, length(screenToView(hit.xy, textureLod(depthtex1, hit.xy, 0.0).r) - Pv), distW, ambHere); seen.rgb = seen.rgb * between.a + between.rgb; }
+#endif
 ck = mix(ck, seen.rgb, hit.z);
 lampK = mix(lampK, saturate(1.0 - seen.a), hit.z);
 }
@@ -2140,6 +2268,7 @@ out_ += sunC * (disc * 46.0);
 out_ *= 1.70;
 }
 result = mix(out_, refl, F);
+if (touch.y > 0.0) result = mix(result, vec3(0.70, 0.78, 0.80) * (sunC * max(L.y, 0.0) * 0.30 + upLight * 0.45), 0.80 * touch.y);
 }
 #if defined GLOWING_SEA && !defined NO_SKY_WORLD
 float stirred = max(touch.x, touch.y * 0.85);
@@ -2160,7 +2289,7 @@ color = any(isnan(result)) || any(isinf(result)) ? behind : result;
 #if REFLECTION_QUALITY > 0
 else {
 float depth = sceneDepth0(px);
-if (depth < SKY_DEPTH) {
+if (depth < SKY_DEPTH && sceneDepth1(px) - depth < 1e-7) {
 bool held = depth < 0.56;
 vec4 t3 = texelFetch(colortex3, px, 0);
 float smoothness = t3.r;
@@ -2200,7 +2329,7 @@ unlit = 1.0 - saturate((lampOwn + luminance(refl) * gReflLamp * Fr) / max(lumina
 if (isEyeInWater == 0) {
 float dEnd = sceneDepth0(px);
 float tEnd = dEnd >= SKY_DEPTH ? 1e4 : (dEnd < 0.56 ? 0.0 : length(screenToView(vUv, dEnd)));
-vec4 spray = wallSpray(rd, tEnd, env.lightColor * PI * cloudShadow(vec3(0.0), L), shIrradiance(env.ambient, vec3(0.0, 1.0, 0.0)), gTime, noise.z);
+vec4 spray = wallSpray(rd, tEnd, env.lightColor * PI * ridgeShadow(vec3(0.0), L), shIrradiance(env.ambient, vec3(0.0, 1.0, 0.0)), gTime, noise.z);
 color = color * (1.0 - spray.a) + spray.rgb;
 }
 #endif

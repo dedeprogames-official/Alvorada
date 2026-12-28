@@ -54,6 +54,7 @@ return n;
 #define MAT_DEFAULT 0
 #define MAT_LAVA 2
 #define MAT_LEAVES 3
+#define MAT_VINE 7
 #define MAT_STEM 10
 #define MAT_FIRE 20
 #define MAT_TORCH 21
@@ -100,7 +101,7 @@ if (m == MAT_UNLIT) return 1.0;
 #ifdef GLOWING_ORES
 if (m == MAT_ORE) return smoothstep(0.24, 0.55, sat) * smoothstep(0.25, 0.75, mx) * 0.40;
 #endif
-if (lightLevel > 0.3 && m == MAT_DEFAULT)
+if (lightLevel > 0.3 && (m == MAT_DEFAULT || m == MAT_VINE))
 return lightLevel * smoothstep(0.5, 0.95, mx) * 0.8;
 return 0.0;
 }
@@ -158,6 +159,12 @@ g.emission = matEmission(g.material, srgb, lightLevel);
 if (molten >= 0.0) g.emission = 0.05 + 0.44 * molten * sqrt(molten);
 }
 uniform int currentRenderedItemId;
+float heldEmission(vec3 srgb) {
+int id = currentRenderedItemId;
+if (id < 10021 || id > 10057) return 0.0;
+int like = id == 10021 ? MAT_TORCH : (id == 10024 ? MAT_SOUL : (id == 10025 ? MAT_REDSTONE : (id == 10034 ? MAT_COPPER_FIRE : (id == 10054 ? MAT_MAGMA : (id >= 10056 ? MAT_GLOW_PARTIAL : (id >= 10050 ? MAT_GLOW_FULL : -1))))));
+return like < 0 ? 0.0 : matEmission(like, srgb, -1.0);
+}
 int heldMaterial(sampler2D pic, vec2 uv, vec4 sprite, vec3 wp, vec3 T, vec3 B, inout vec3 n, inout vec3 srgb, out vec2 sp) {
 int id = currentRenderedItemId;
 sp = vec2(0.0);
@@ -290,6 +297,7 @@ vec3 packN = vec3(0.0, 0.0, 1.0);
 vec2 sheet = vec2(textureSize(normals, 0)), whole = max(vSprite.zw - vSprite.xy, vec2(1e-7)), packQ = (vUv - vSprite.xy) / whole;
 float packFine = maxOf(max(abs(gradX), abs(gradY)) * sheet);
 bool photo = packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
+if (vMaterial == MAT_LAVA) photo = deepHere = false;
 Worn worn;
 worn.corner = worn.size = ivec2(1);
 worn.entry = 0u;
@@ -374,9 +382,9 @@ g.ao = ao;
 surfaceMaterial(g, col.rgb, molten, vLightLevel);
 if (ownLight) g.emission = 1.0;
 if (burning >= 0.0) { g.emission = burning; g.ao = 1.0; g.blockLight = 0.0; g.skyLight = 0.0; }
-bool hasNormalMap = false;
+bool hasNormalMap = false, ownSpec = false;
 #if defined LABPBR && !defined GB_BASIC && !defined GB_UNLIT
-if (!ownLight && burning < 0.0) {
+if (!ownLight && burning < 0.0 && vMaterial != MAT_LAVA) {
 #ifdef USE_PARALLAX
 vec4 nt = photo ? packEven(normals, worn, packQ) : textureGrad(normals, uvP, gradX, gradY);
 vec4 st = photo ? packEven(specular, worn, packQ) : textureGrad(specular, uvP, gradX, gradY);
@@ -394,7 +402,8 @@ vec3 B = normalize(cross(T, g.flatNormal) * (vTangent.w < 0.0 ? 1.0 : -1.0));
 #ifdef USE_PARALLAX
 n = normalize(mix(n, packN, 0.75 * packFlank));
 #endif
-g.normal = normalize(T * n.x + B * n.y + g.flatNormal * n.z);
+vec3 lie = g.flatNormal;
+g.normal = normalize(T * n.x + B * n.y + lie * n.z);
 g.ao *= nt.z > 0.0 ? nt.z : 1.0;
 hasNormalMap = true;
 if (nt.a > 0.004) reliefDeep = max(reliefDeep, 1.0 - nt.a);
@@ -402,6 +411,7 @@ if (nt.a > 0.004) reliefDeep = max(reliefDeep, 1.0 - nt.a);
 if (st.r + st.g + st.b > 0.004 || (st.a > 0.004 && st.a < 0.998)) {
 g.smoothness = st.r;
 g.f0 = st.g;
+ownSpec = true;
 #ifdef USE_PARALLAX
 g.emission = max(g.emission, mapShine(st.a, uvP));
 #else
@@ -410,13 +420,14 @@ g.emission = max(g.emission, mapShine(st.a, vUv));
 }
 }
 #endif
-if (!hasNormalMap) {
+if (!hasNormalMap && !ownSpec) {
 vec3 T = normalize(vTangent.xyz - g.flatNormal * dot(vTangent.xyz, g.flatNormal) + vec3(1e-5, 0.0, 0.0));
 vec3 B = cross(g.flatNormal, T) * (vTangent.w < 0.0 ? -1.0 : 1.0), n = g.normal;
 vec2 sp;
 int m = heldMaterial(gtexture, vUv, vSprite, vWorldPos - cameraPosition, T, B, n, col.rgb, sp);
 if (m >= 0) { g.normal = n; g.material = m; g.smoothness = sp.x; g.f0 = sp.y; }
 }
+g.emission = max(g.emission, heldEmission(col.rgb));
 #ifdef CARVED_FACES
 if (vCarve.w > 0.5 && !hasNormalMap) {
 vec3 T = normalize(vTangent.xyz - g.flatNormal * dot(vTangent.xyz, g.flatNormal));

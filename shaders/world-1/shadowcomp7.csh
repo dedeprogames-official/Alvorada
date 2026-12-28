@@ -19,7 +19,7 @@ uint voxelKind(uint v) { return v >> 28; }
 layout(local_size_x = 8, local_size_y = 8) in;
 const ivec3 workGroups = ivec3(24, 24, 1);
 uniform usampler3D voxelTex;
-layout(rg16f) uniform writeonly image2D lavaImg;
+layout(rgba16f) uniform writeonly image2D lavaImg;
 void main() {
 ivec2 c = ivec2(gl_GlobalInvocationID.xy);
 float y0 = floor(cameraPosition.y) - float(VOX_SIZE.y / 2);

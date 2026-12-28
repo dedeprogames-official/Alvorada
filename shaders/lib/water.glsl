@@ -108,6 +108,7 @@ vec4 waterTexSmooth(vec2 uv, float z) {
          + g1.y * (g0.x * waterTap(vec3(c0.x, c1.y, z)) + g1.x * waterTap(vec3(c1.x, c1.y, z)));
 }
 
+float gWaterOpen = 1.0;              // 0: in a hall or a cave, where the storm outside does not reach it
 // xz: waterCoord(). dist: distance from the camera (for filtering). t: seconds.
 WaterSurface waterSurface(vec2 xz, float t, float dist, float pixelAngle, float cosView) {
     WaterSurface w;
@@ -121,14 +122,15 @@ WaterSurface waterSurface(vec2 xz, float t, float dist, float pixelAngle, float 
     // (xz begins again every 320 blocks. The waves fit into that, the wind does not: it goes by the true place)
     vec2 there = xz + vec2(cameraPositionInt.xz) - mod(vec2(cameraPositionInt.xz), WATER_WRAP);
     float gust = noise2(there / 170.0 + t * 0.004) * 0.6 + noise2(there / 53.0 + 5.0 - t * 0.006) * 0.4;
-    float gale = 1.0 + 0.45 * rainStrength + 0.75 * thunderStrength * rainStrength;       // storms whip it up
-    float ruffle = mix(smoothstep(0.42, 0.80, gust), 1.0, 0.7 * rainStrength);
+    float storm = rainStrength * gWaterOpen;
+    float gale = 1.0 + 0.45 * storm + 0.75 * thunderStrength * storm;       // storms whip it up
+    float ruffle = mix(smoothstep(0.42, 0.80, gust), 1.0, 0.7 * storm);
     // A lake lies in the shelter of its shores: the long waves of the open sea never build up on it, and on a fair day the wind
     // only frets it here and there. Most of its face is glass that holds the hills and the sky.
-    float calm = (1.0 - SEA_HERE) * (1.0 - rainStrength);
+    float calm = (1.0 - SEA_HERE) * (1.0 - storm);
     // (with the sun the wind goes down. By night the small waves lie half asleep, on the sea as well, and the water draws every lamp on the shore out into a long
     // trembling ribbon)
-    float asleep = stillNight * (1.0 - rainStrength);
+    float asleep = stillNight * (1.0 - storm);
     // As on a real sea, the long swells carry the height but hardly any slope; most of the slope -
     // which is all a reflection cares about - sits in the short wind waves and ripples.
     const float scales[5]  = float[5](10.0, 4.0, 1.0, 0.3125, 0.078125);

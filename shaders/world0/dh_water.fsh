@@ -125,6 +125,7 @@ vec2 c1 = (ip + 1.0 + w3 / g1 + 0.5) / res;
 return g0.y * (g0.x * waterTap(vec3(c0.x, c0.y, z)) + g1.x * waterTap(vec3(c1.x, c0.y, z)))
 + g1.y * (g0.x * waterTap(vec3(c0.x, c1.y, z)) + g1.x * waterTap(vec3(c1.x, c1.y, z)));
 }
+float gWaterOpen = 1.0;
 WaterSurface waterSurface(vec2 xz, float t, float dist, float pixelAngle, float cosView) {
 WaterSurface w;
 w.slope = vec2(0.0);
@@ -133,10 +134,11 @@ w.variance = 0.0;
 float foot = dist * pixelAngle / max(cosView, 0.06);
 vec2 there = xz + vec2(cameraPositionInt.xz) - mod(vec2(cameraPositionInt.xz), WATER_WRAP);
 float gust = noise2(there / 170.0 + t * 0.004) * 0.6 + noise2(there / 53.0 + 5.0 - t * 0.006) * 0.4;
-float gale = 1.0 + 0.45 * rainStrength + 0.75 * thunderStrength * rainStrength;
-float ruffle = mix(smoothstep(0.42, 0.80, gust), 1.0, 0.7 * rainStrength);
-float calm = (1.0 - SEA_HERE) * (1.0 - rainStrength);
-float asleep = stillNight * (1.0 - rainStrength);
+float storm = rainStrength * gWaterOpen;
+float gale = 1.0 + 0.45 * storm + 0.75 * thunderStrength * storm;
+float ruffle = mix(smoothstep(0.42, 0.80, gust), 1.0, 0.7 * storm);
+float calm = (1.0 - SEA_HERE) * (1.0 - storm);
+float asleep = stillNight * (1.0 - storm);
 const float scales[5] = float[5](10.0, 4.0, 1.0, 0.3125, 0.078125);
 const float weights[5] = float[5](0.095, 0.240, 0.460, 0.400, 0.170);
 for (int i = 0; i < 5; i++) {

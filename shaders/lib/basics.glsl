@@ -57,7 +57,7 @@ vec3 blackbody(float k) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Hashes (Dave Hoskins style integer-free hashes are avoided; these are plain pcg-ish float hashes)
+// Hashes: "Hash without Sine", Copyright (c) 2014 David Hoskins, MIT License (https://www.shadertoy.com/view/4djSRW, the licence is in CREDITS.md)
 // ------------------------------------------------------------------------------------------------
 float hash11(float p) {
     p = fract(p * 0.1031);

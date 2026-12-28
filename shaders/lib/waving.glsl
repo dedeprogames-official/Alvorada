@@ -45,7 +45,7 @@ vec2 windWave2(vec2 xz, out vec2 before) {
 // worldPos: absolute position of the vertex.  top: is this vertex at the free end of the plant?
 vec3 wavingOffset(vec3 worldPos, int mat, bool top, float skyLight) {
     if (!matIsFoliage(mat)) return vec3(0.0);
-    float t = gTime - gWindBack;
+    float t = (gTime - gWindBack) * (mat == MAT_WATER_PLANT ? 0.6 : 1.0);         // (under water everything takes its time)
     float exposure = saturate(skyLight * 1.4 - 0.2);                 // no wind deep indoors / in caves
     float storm = windStorm(), gust = windGust(worldPos.xz);
     vec2 wave = windWave(worldPos.xz);
@@ -71,7 +71,8 @@ vec3 wavingOffset(vec3 worldPos, int mat, bool top, float skyLight) {
         else if (mat == MAT_PLANT_LOWER) amp = top ? 0.060 : 0.0;
         else if (mat == MAT_PLANT_UPPER) amp = top ? 0.130 : 0.060;
         else if (mat == MAT_VINE)        amp = 0.022;
-        else if (mat == MAT_WATER_PLANT) { amp = 0.055; gust = 1.0; storm = 1.0; exposure = 1.0; t *= 0.6; wave = vec2(0.55 + 0.45 * f3, 0.0); }
+        // (a swell that runs up the stalk, both ways: pushed one way at every height alike they stood off their root like a stick held sideways)
+        else if (mat == MAT_WATER_PLANT) { amp = 0.050; gust = 1.0; storm = 1.0; exposure = 1.0; wave = vec2(0.50 * sin(t * 1.15 + worldPos.y * 0.95 + worldPos.x * 0.31), 0.90 * sin(t * 0.83 + worldPos.y * 1.20 + worldPos.z * 0.27)); }
         else if (mat == MAT_LILY)        { amp = 0.0; }
         else if (mat == MAT_STEM)        amp = top ? 0.022 : 0.012;
         // (they bow with the front that runs through the grass around them, and tremble a little by themselves)

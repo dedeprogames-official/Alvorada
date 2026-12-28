@@ -165,10 +165,10 @@ ivec2 px = ivec2(gl_FragCoord.xy);
 vec3 cur = texelFetch(colortex0, px, 0).rgb;
 #ifdef TAA
 float depth = 2.0;
-ivec2 best = ivec2(0);
+ivec2 best = ivec2(0), rim = ivec2(viewSize()) - 1;
 for (int y = -1; y <= 1; y++) {
 for (int x = -1; x <= 1; x++) {
-float d = sceneDepth0(px + ivec2(x, y));
+float d = sceneDepth0(clamp(px + ivec2(x, y), ivec2(0), rim));
 if (d < depth) { depth = d; best = ivec2(x, y); }
 }
 }
@@ -236,12 +236,12 @@ s += vec4(own, 1.0) / (1.0 + luminance(own) * k);
 cur = mix(cur, s.rgb / s.a, hush);
 }
 #define PRESS(c) ((c) / (1.0 + luminance(c) / white))
-#define UNPRESS(c) ((c) / max(1.0 - luminance(c) / white, 1e-4))
+#define UNPRESS(c) ((c) / max(1.0 - luminance(c) / white, 0.02))
 vec3 m1 = vec3(0.0), m2 = vec3(0.0);
 vec3 mn = vec3(1e9), mx = vec3(-1e9);
 for (int y = -1; y <= 1; y++) {
 for (int x = -1; x <= 1; x++) {
-vec3 raw = texelFetch(colortex0, px + ivec2(x, y), 0).rgb;
+vec3 raw = texelFetch(colortex0, clamp(px + ivec2(x, y), ivec2(0), rim), 0).rgb;
 vec3 c = rgbToYCoCg(PRESS(raw));
 m1 += c;
 m2 += c * c;

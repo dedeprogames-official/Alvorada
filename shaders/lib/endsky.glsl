@@ -108,7 +108,7 @@ void galaxy(inout vec3 sky, vec3 d, vec3 dir, vec3 up, float size, float flat_, 
     vec2 q = skyPlane(d, dir, up, size);
     q.x /= flat_;                                                                 // (the long axis runs along up)
     if (dot(q, q) > 1.0) return;
-    float a = turn_ + gTime * 0.0011, ca = cos(a), sa = sin(a);                  // (it turns, far too slowly to see)
+    float a = turn_ + gTime * (6.2831853 / 3600.0), ca = cos(a), sa = sin(a);                  // (it turns, far too slowly to see)
     vec4 g = galaxyAt(vec2(ca * q.x - sa * q.y, sa * q.x + ca * q.y), kind, pixelRad() / (size * sqrt(flat_)));
     sky = sky * g.a + g.rgb * shine;
 }
@@ -182,7 +182,7 @@ vec3 supernova(vec3 d, vec3 dir, float size) {
 vec3 pulsar(vec3 d, vec3 dir) {
     if (dot(d, dir) < 0.975) return vec3(0.0);
     vec2 q = skyPlane(d, dir, vec3(0.5, 1.0, 0.0), 1.0);
-    float r = length(q), th = gTime * 1.9, px = max(0.0011, pixelRad() * 0.7);
+    float r = length(q), th = gTime * (6.2831853 * 1089.0 / 3600.0), px = max(0.0011, pixelRad() * 0.7);
     vec2 ax = normalize(vec2(sin(0.45 * sin(th)) + 0.35, cos(0.45 * sin(th))));                // (the beam sweeps round: seen from here it swings)
     float along = dot(q, ax), across = abs(dot(q, vec2(-ax.y, ax.x)));
     float near_ = 0.5 + 0.5 * cos(th), beam = exp(-across / (0.0012 + 0.030 * abs(along))) * exp(-abs(along) / 0.065);
@@ -289,7 +289,7 @@ vec4 discGas(vec3 p, vec3 v) {
     float phi = atan(dot(p, e2), dot(p, e1));
     // The inner lanes race ahead of the outer ones. Left alone they would wind every pattern up into grooves like those of a
     // record: so two patterns take turns, each is let go before it is wound up, and the other one fades in
-    const float PERIOD = 46.0;
+    const float PERIOD = 45.0;       // (whole rounds in an hour, after which the clock begins again)
     float speed = 1.9 / (rho * sqrt(rho)), life = gTime / PERIOD, n = 0.0, w2 = 0.0;
     for (int k = 0; k < 2; k++) {
         float f = life + 0.5 * float(k), age = fract(f), w = 1.0 - abs(2.0 * age - 1.0), seed = floor(f) * 5.3 + float(k) * 31.0;
@@ -394,7 +394,7 @@ void giant(inout vec3 sky, vec3 rd, bool fine) {
     sky += haze * 0.55 * (1.0 - cover);
     if (cover <= 0.0) return;
     vec3 ax = normalize(cross(GIANT_AXIS, vec3(1.0, 0.0, 0.0))), ay = cross(GIANT_AXIS, ax), m = vec3(dot(n, ax), dot(n, GIANT_AXIS), dot(n, ay));
-    vec2 uv = vec2(atan(m.z, m.x) / TAU + gTime * 0.0006 + 0.115, asin(clamp(m.y, -1.0, 1.0)) / PI + 0.5);
+    vec2 uv = vec2(atan(m.z, m.x) / TAU + gTime * (2.0 / 3600.0) + 0.115, asin(clamp(m.y, -1.0, 1.0)) / PI + 0.5);
     vec4 tex = textureLod(endPlanetTex, uv, 0.0);
     if (fine) for (int i = 0; i < 3; i++) tex = mix(tex, textureLod(endPlanetTex, uv + vec2(i == 0 ? 0.0011 : -0.0011, i == 1 ? 0.0018 : -0.0018), 0.0), 1.0 / float(i + 2));
     vec3 paint = srgbToLinear(tex.rgb);
@@ -418,7 +418,7 @@ void brokenWorld(inout vec3 sky, vec3 rd, bool fine) {
     if (c < cos(BROKEN_R * 3.0)) return;
     float D = 1.0 / sin(BROKEN_R);
     // the frame of the world: it sways, slowly, with its wound towards us
-    float a = 0.55 + 0.45 * sin(gTime * 0.021); vec3 ez = -BROKEN_DIR, ex = normalize(cross(vec3(0.15, 1.0, 0.1), ez)), ey = cross(ez, ex);
+    float a = 0.55 + 0.45 * sin(gTime * (6.2831853 * 12.0 / 3600.0)); vec3 ez = -BROKEN_DIR, ex = normalize(cross(vec3(0.15, 1.0, 0.1), ez)), ey = cross(ez, ex);
     vec3 fx = ex * cos(a) + ez * sin(a), fz = -ex * sin(a) + ez * cos(a);
     mat3 M = mat3(fx, ey, fz);                                                     // world -> its own frame: v * M
     vec3 o = (-BROKEN_DIR * D) * M, v = rd * M, L = HOLE_DIR * M;
@@ -494,19 +494,21 @@ bool boulders(vec3 rd, vec3 amb, out vec3 col, out float far_) {
     float H = cameraPosition.y - LEVEL;
     float t0 = max((H - THICK) / down, 2.0), t1 = min((H + THICK) / down, 900.0);
     if (t1 <= t0) return false;
-    vec2 base = eyePlace().xz + vec2(0.55, 0.20) * mod(gTime, 7200.0);
+    vec3 drift = vec3(0.55, 0.0, 0.20), rounds = hourly(drift, CELL);       // (whole squares in an hour, and the same rocks again)
+    vec2 base = eyePlace().xz + drift.xz * mod(gTime, 3600.0);
     vec2 dir = rd.xz, pos = (base + dir * t0) / CELL, cell = floor(pos);
     vec2 inv = 1.0 / (abs(dir) + 1e-5), stp = vec2(dir.x < 0.0 ? -1.0 : 1.0, dir.y < 0.0 ? -1.0 : 1.0);
     vec2 side = (stp * (cell - pos) + stp * 0.5 + 0.5) * inv * CELL + t0;
     for (int i = 0; i < 32; i++) {
-        vec3 h = hash33(vec3(cell, 17.0));
-        if (h.x < 0.95 * smoothstep(0.48, 0.68, noise2(cell * 0.17 + 5.0))) {
-            vec3 h2 = hash33(vec3(cell, 91.0));
+        vec2 one = mod(cell, rounds.xz);
+        vec3 h = hash33(vec3(one, 17.0));
+        if (h.x < 0.95 * smoothstep(0.48, 0.68, noise2(one * 0.17 + 5.0))) {
+            vec3 h2 = hash33(vec3(one, 91.0));
             float r = mix(0.8, 11.0, pow(h.y, 4.0));
             vec3 ctr = vec3((cell.x + 0.5 + (h2.x - 0.5) * 0.45) * CELL - base.x, (h2.z - 0.5) * (THICK * 1.7 - r) - H, (cell.y + 0.5 + (h2.y - 0.5) * 0.45) * CELL - base.y);
             // a lump, not a ball: squeezed along two axes of its own, turning slowly
             vec3 a1 = normalize(h - 0.5 + 1e-3), a2 = normalize(cross(a1, h2 - 0.5 + 1e-3));
-            float spin = gTime * (0.03 + 0.10 * h.z) + h2.x * 6.0; a2 = a2 * cos(spin) + cross(a1, a2) * sin(spin);
+            float spin = gTime * (6.2831853 / 3600.0) * floor(17.0 + 57.0 * h.z) + h2.x * 6.0; a2 = a2 * cos(spin) + cross(a1, a2) * sin(spin);
             vec3 o = -ctr; float k1 = 0.35 + 0.9 * h2.y, k2 = 0.15 + 0.6 * h2.x;
             vec3 rs = rd + a1 * dot(rd, a1) * k1 + a2 * dot(rd, a2) * k2, os = o + a1 * dot(o, a1) * k1 + a2 * dot(o, a2) * k2;
             float A = dot(rs, rs), B = dot(rs, os), C = dot(os, os) - r * r, D = B * B - A * C;

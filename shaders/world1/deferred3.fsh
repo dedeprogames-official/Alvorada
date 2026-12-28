@@ -15,6 +15,11 @@ uniform vec3 cameraPosition;
 uniform ivec3 cameraPositionInt;
 uniform vec3 cameraPositionFract;
 vec3 eyePlace() { return vec3(((cameraPositionInt + 8192) & 16383) - 8192) + cameraPositionFract; }
+vec3 hourly(inout vec3 v, float cell) {
+vec3 k = round(v * 3600.0 / cell);
+v = k * cell / 3600.0;
+return mix(abs(k), vec3(4096.0), equal(k, vec3(0.0)));
+}
 uniform vec3 sunPosition;
 uniform vec3 moonPosition;
 uniform vec3 shadowLightPosition;
@@ -50,7 +55,12 @@ uniform float inSwamp;
 uniform float inDesert;
 uniform float inOcean;
 uniform float inJungle;
+#ifdef NO_SKY_WORLD
+const float inCave = 0.0;
+#else
 uniform float inCave;
+#endif
+#define rainSeen (rainStrength * (1.0 - inCave))
 const float PI = 3.14159265358979;
 const float TAU = 6.28318530717959;
 #define saturate(x) clamp(x, 0.0, 1.0)
@@ -141,16 +151,20 @@ const float SKY_DEPTH = 1.0;
 float worldFar() { return far; }
 #define sceneDepth0(p) gameDepth0(p)
 #endif
-float worldEdgeFade(vec3 p) {
+float worldEdgeFade(vec3 p, bool water) {
 float d = length(p.xz), r = d / worldFar();
 #ifdef FAR_TERRAIN
 return smoothstep(0.90, 0.99, r);
 #else
 float down = smoothstep(0.05, 0.30, -p.y / max(d, 1.0));
-float sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+float sea = 0.0;
+#ifndef NO_SKY_WORLD
+if (water) sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+#endif
 return smoothstep(mix(mix(1.03, 0.90, down), 0.62, sea), mix(1.08, 0.99, max(down, sea)), r);
 #endif
 }
+float worldEdgeFade(vec3 p) { return worldEdgeFade(p, false); }
 vec3 projectAndDivide(mat4 m, vec3 p) {
 vec4 h = m * vec4(p, 1.0);
 return h.xyz / h.w;
@@ -425,6 +439,7 @@ const int STATE_EXPOSURE = 7;
 vec3 stateFetch(int i) {
 return texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(i, 0), 0).rgb;
 }
+float amidLamps() { return saturate(texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(STATE_EXPOSURE, 0), 0).a * 2.0 - 2.0); }
 float edgeFadeNow(vec3 p) { return worldEdgeFade(p); }
 const int RIM_BINS = 128;
 vec2 rimFetch(int i) {
@@ -724,7 +739,7 @@ if (c < cos(min(size * 1.45, 1.5))) return;
 vec2 q = skyPlane(d, dir, up, size);
 q.x /= flat_;
 if (dot(q, q) > 1.0) return;
-float a = turn_ + gTime * 0.0011, ca = cos(a), sa = sin(a);
+float a = turn_ + gTime * (6.2831853 / 3600.0), ca = cos(a), sa = sin(a);
 vec4 g = galaxyAt(vec2(ca * q.x - sa * q.y, sa * q.x + ca * q.y), kind, pixelRad() / (size * sqrt(flat_)));
 sky = sky * g.a + g.rgb * shine;
 }
@@ -791,7 +806,7 @@ return col * 0.85 + vec3(0.75, 0.85, 1.0) * exp(-sqr(r * size / max(0.0013, pixe
 vec3 pulsar(vec3 d, vec3 dir) {
 if (dot(d, dir) < 0.975) return vec3(0.0);
 vec2 q = skyPlane(d, dir, vec3(0.5, 1.0, 0.0), 1.0);
-float r = length(q), th = gTime * 1.9, px = max(0.0011, pixelRad() * 0.7);
+float r = length(q), th = gTime * (6.2831853 * 1089.0 / 3600.0), px = max(0.0011, pixelRad() * 0.7);
 vec2 ax = normalize(vec2(sin(0.45 * sin(th)) + 0.35, cos(0.45 * sin(th))));
 float along = dot(q, ax), across = abs(dot(q, vec2(-ax.y, ax.x)));
 float near_ = 0.5 + 0.5 * cos(th), beam = exp(-across / (0.0012 + 0.030 * abs(along))) * exp(-abs(along) / 0.065);
@@ -885,7 +900,7 @@ float rho = length(p);
 if (rho < DISC_IN || rho > DISC_OUT) return vec4(0.0);
 vec3 e1 = normalize(cross(DISC_N, vec3(0.3, 0.1, 1.0))), e2 = cross(DISC_N, e1);
 float phi = atan(dot(p, e2), dot(p, e1));
-const float PERIOD = 46.0;
+const float PERIOD = 45.0;
 float speed = 1.9 / (rho * sqrt(rho)), life = gTime / PERIOD, n = 0.0, w2 = 0.0;
 for (int k = 0; k < 2; k++) {
 float f = life + 0.5 * float(k), age = fract(f), w = 1.0 - abs(2.0 * age - 1.0), seed = floor(f) * 5.3 + float(k) * 31.0;
@@ -974,7 +989,7 @@ vec3 haze = mix(vec3(1.0, 0.36, 0.22), vec3(0.40, 0.50, 1.0), smoothstep(-0.10, 
 sky += haze * 0.55 * (1.0 - cover);
 if (cover <= 0.0) return;
 vec3 ax = normalize(cross(GIANT_AXIS, vec3(1.0, 0.0, 0.0))), ay = cross(GIANT_AXIS, ax), m = vec3(dot(n, ax), dot(n, GIANT_AXIS), dot(n, ay));
-vec2 uv = vec2(atan(m.z, m.x) / TAU + gTime * 0.0006 + 0.115, asin(clamp(m.y, -1.0, 1.0)) / PI + 0.5);
+vec2 uv = vec2(atan(m.z, m.x) / TAU + gTime * (2.0 / 3600.0) + 0.115, asin(clamp(m.y, -1.0, 1.0)) / PI + 0.5);
 vec4 tex = textureLod(endPlanetTex, uv, 0.0);
 if (fine) for (int i = 0; i < 3; i++) tex = mix(tex, textureLod(endPlanetTex, uv + vec2(i == 0 ? 0.0011 : -0.0011, i == 1 ? 0.0018 : -0.0018), 0.0), 1.0 / float(i + 2));
 vec3 paint = srgbToLinear(tex.rgb);
@@ -994,7 +1009,7 @@ void brokenWorld(inout vec3 sky, vec3 rd, bool fine) {
 float c = dot(rd, BROKEN_DIR);
 if (c < cos(BROKEN_R * 3.0)) return;
 float D = 1.0 / sin(BROKEN_R);
-float a = 0.55 + 0.45 * sin(gTime * 0.021); vec3 ez = -BROKEN_DIR, ex = normalize(cross(vec3(0.15, 1.0, 0.1), ez)), ey = cross(ez, ex);
+float a = 0.55 + 0.45 * sin(gTime * (6.2831853 * 12.0 / 3600.0)); vec3 ez = -BROKEN_DIR, ex = normalize(cross(vec3(0.15, 1.0, 0.1), ez)), ey = cross(ez, ex);
 vec3 fx = ex * cos(a) + ez * sin(a), fz = -ex * sin(a) + ez * cos(a);
 mat3 M = mat3(fx, ey, fz);
 vec3 o = (-BROKEN_DIR * D) * M, v = rd * M, L = HOLE_DIR * M;
@@ -1061,18 +1076,20 @@ if (down < 0.03) return false;
 float H = cameraPosition.y - LEVEL;
 float t0 = max((H - THICK) / down, 2.0), t1 = min((H + THICK) / down, 900.0);
 if (t1 <= t0) return false;
-vec2 base = eyePlace().xz + vec2(0.55, 0.20) * mod(gTime, 7200.0);
+vec3 drift = vec3(0.55, 0.0, 0.20), rounds = hourly(drift, CELL);
+vec2 base = eyePlace().xz + drift.xz * mod(gTime, 3600.0);
 vec2 dir = rd.xz, pos = (base + dir * t0) / CELL, cell = floor(pos);
 vec2 inv = 1.0 / (abs(dir) + 1e-5), stp = vec2(dir.x < 0.0 ? -1.0 : 1.0, dir.y < 0.0 ? -1.0 : 1.0);
 vec2 side = (stp * (cell - pos) + stp * 0.5 + 0.5) * inv * CELL + t0;
 for (int i = 0; i < 32; i++) {
-vec3 h = hash33(vec3(cell, 17.0));
-if (h.x < 0.95 * smoothstep(0.48, 0.68, noise2(cell * 0.17 + 5.0))) {
-vec3 h2 = hash33(vec3(cell, 91.0));
+vec2 one = mod(cell, rounds.xz);
+vec3 h = hash33(vec3(one, 17.0));
+if (h.x < 0.95 * smoothstep(0.48, 0.68, noise2(one * 0.17 + 5.0))) {
+vec3 h2 = hash33(vec3(one, 91.0));
 float r = mix(0.8, 11.0, pow(h.y, 4.0));
 vec3 ctr = vec3((cell.x + 0.5 + (h2.x - 0.5) * 0.45) * CELL - base.x, (h2.z - 0.5) * (THICK * 1.7 - r) - H, (cell.y + 0.5 + (h2.y - 0.5) * 0.45) * CELL - base.y);
 vec3 a1 = normalize(h - 0.5 + 1e-3), a2 = normalize(cross(a1, h2 - 0.5 + 1e-3));
-float spin = gTime * (0.03 + 0.10 * h.z) + h2.x * 6.0; a2 = a2 * cos(spin) + cross(a1, a2) * sin(spin);
+float spin = gTime * (6.2831853 / 3600.0) * floor(17.0 + 57.0 * h.z) + h2.x * 6.0; a2 = a2 * cos(spin) + cross(a1, a2) * sin(spin);
 vec3 o = -ctr; float k1 = 0.35 + 0.9 * h2.y, k2 = 0.15 + 0.6 * h2.x;
 vec3 rs = rd + a1 * dot(rd, a1) * k1 + a2 * dot(rd, a2) * k2, os = o + a1 * dot(o, a1) * k1 + a2 * dot(o, a2) * k2;
 float A = dot(rs, rs), B = dot(rs, os), C = dot(os, os) - r * r, D = B * B - A * C;
@@ -1116,70 +1133,6 @@ sky = mix(sky, mix(rock, sky, 0.50 * smoothstep(80.0, 700.0, tr)), fade);
 return sky;
 }
 #endif
-float segmentDistance(vec2 p, vec2 a, vec2 b, out float along) {
-vec2 ab = b - a;
-along = saturate(dot(p - a, ab) / max(dot(ab, ab), 1e-9));
-return length(p - a - ab * along);
-}
-float renderBirds(vec3 rd, float pixelAngle) {
-float day = smoothstep(0.02, 0.16, gSunDir.y) * (1.0 - smoothstep(0.02, 0.25, rainStrength));
-if (day <= 0.0 || rd.y < 0.0) return 0.0;
-const float RANGE = 460.0;
-float cover = 0.0;
-for (int f = 0; f < 5; f++) {
-float ff = float(f);
-vec3 h = hash33(vec3(ff * 7.0 + 1.0, 3.0, float(worldDay % 64)));
-float w = (0.045 + 0.030 * h.x) * (h.y < 0.5 ? -1.0 : 1.0);
-float R = 60.0 + 90.0 * h.z;
-float a = gTime * w + ff * 1.9;
-vec2 hub = (h.yz + 0.17 * ff) * RANGE;
-vec2 c = hub + R * vec2(cos(a), sin(a)) + 34.0 * vec2(sin(a * 3.1 + ff), cos(a * 2.3));
-vec2 rel = mod(c - cameraPosition.xz + 0.5 * RANGE, RANGE) - 0.5 * RANGE;
-float alt = 104.0 + 40.0 * h.x + 7.0 * sin(a * 2.7) - min(cameraPosition.y, 90.0);
-vec3 flock = vec3(rel.x, alt, rel.y);
-float D = length(flock);
-if (D < 34.0 || D > 320.0 || dot(rd, flock) < D * cos(min(0.06 + 34.0 / D, 1.0))) continue;
-vec3 dir = normalize(vec3(-sin(a), 0.05 * cos(a * 2.7), cos(a)) * sign(w));
-vec3 side = normalize(cross(dir, vec3(0.0, 1.0, 0.0)));
-int count = 5 + int(h.y * 5.0);
-for (int i = 0; i < count; i++) {
-float fi = float(i);
-vec3 g = hash33(vec3(fi, ff, 9.0));
-float wing = floor((fi + 1.0) * 0.5);
-vec3 pos = flock - dir * (wing * 5.0 + 3.2 * g.x) + side * (wing * 4.3 + 2.4 * g.y) * (i % 2 == 0 ? 1.0 : -1.0)
-+ vec3(0.0, 2.4 * g.z + 0.7 * sin(gTime * (0.5 + g.x) + fi), 0.0);
-float d = length(pos);
-vec3 to = pos / d;
-float size = 1.45 * (0.85 + 0.3 * g.z);
-if (dot(rd, to) < cos(min(size * 1.3 / d + 2.0 * pixelAngle, 1.0))) continue;
-vec3 ex = normalize(cross(vec3(0.0, 1.0, 0.0), to));
-vec3 ey = cross(to, ex);
-vec2 p = vec2(dot(rd, ex), dot(rd, ey)) / max(dot(rd, to), 1e-3) * d;
-float beat = gTime * (5.2 + 1.4 * g.y) + g.x * 40.0;
-float busy = smoothstep(-0.25, 0.35, sin(gTime * 0.55 + g.z * 17.0 + fi));
-float flap = mix(0.16, 0.75 * sin(beat), busy);
-float tipLag = mix(0.10, 0.55 * sin(beat - 0.9), busy);
-float px = d * pixelAngle;
-vec2 fore = vec2(dot(dir, ex), dot(dir, ey)) * size;
-float along;
-float m = segmentDistance(p, fore * 0.26, fore * -0.30, along) - size * mix(0.055, 0.085, 4.0 * along * (1.0 - along));
-float broad = mix(0.030, 0.135, abs(to.y));
-for (int s = -1; s <= 1; s += 2) {
-vec3 arm = side * float(s) * cos(flap) + vec3(0.0, sin(flap), 0.0);
-vec3 elbow3 = arm * 0.46 * size + dir * 0.09 * size;
-vec3 tip3 = elbow3 + (side * float(s) * cos(tipLag) + vec3(0.0, sin(tipLag), 0.0)) * 0.56 * size - dir * 0.26 * size;
-vec2 elbow = vec2(dot(elbow3, ex), dot(elbow3, ey)), tip = vec2(dot(tip3, ex), dot(tip3, ey));
-float k;
-m = min(m, segmentDistance(p, fore * 0.03, elbow, k) - size * broad * mix(1.10, 0.92, k));
-m = min(m, segmentDistance(p, elbow, tip, k) - size * broad * mix(0.92, 0.07, k * k));
-}
-float soft = max(px, 0.012);
-float b = smoothstep(soft * 0.75, -soft * 0.75, m);
-cover = max(cover, b * (1.0 - smoothstep(170.0, 320.0, d)));
-}
-}
-return cover * day * 0.86;
-}
 vec3 renderHalo(vec3 rd, vec3 L, vec3 irr, float ice) {
 float c = dot(rd, L);
 if (c < 0.64 || ice <= 0.002) return vec3(0.0);
@@ -1292,7 +1245,7 @@ acc += c * (f * rays * prof);
 float breath = 0.55 + 0.65 * noise2(vec2(gTime * 0.06, 4.0));
 return acc * (3.0 / float(N)) * amount * fade * breath * 0.095;
 }
-vec3 renderRainShafts(vec3 rd, vec3 color, float dither) {
+vec3 renderRainShafts(vec3 rd, vec3 color, float dither, float wall) {
 float amount = rainStrength * (1.0 - max(dryStorm, snowStorm));
 float hl = length(rd.xz);
 if (amount < 0.01 || rd.y < 0.0 || hl < 0.2) return color;
@@ -1305,9 +1258,9 @@ for (int i = 0; i < 5; i++) {
 float D = 5600.0 * pow(0.66, float(i) + dither);
 float y = cameraPosition.y + slope * D;
 float k = (y - 62.0) / (base - 62.0);
-if (k > 1.0) continue;
+if (k > 1.0 || D > wall * hl) continue;
 vec2 P = cameraPosition.xz + dir * D;
-vec2 wxz = P * CLOUD_SCALE + CLOUD_WIND.xz * (gTime - (1.0 - k) * 14.0);
+vec2 wxz = P * CLOUD_SCALE + CLOUD_WIND.xz * (gCloudTime - (1.0 - k) * 14.0);
 vec2 wm = cloudWeatherMap(wxz);
 float n = noise2(wxz * (1.0 / 1300.0) + float(i) * 7.0) * 0.7 + noise2(wxz * (1.0 / 520.0) + 3.0) * 0.3;
 float heavy = smoothstep(0.52, 0.80, n + wm.x * 0.35 + 0.06 * thunderStrength);
@@ -1399,7 +1352,7 @@ float zPerMetre = 0.5 * SHADOW_Z_SCALE * abs(shadowProjection[2][2]);
 float uvPerMetre = 0.5 * abs(shadowProjection[0][0]) / f;
 float tanTheta = min(slope / max(abs(NoL), 0.05), 4.0);
 float rot = noise.x * TAU;
-float searchWorld = clamp(0.30 * SHADOW_SOFTNESS + texel * 1.5, texel * 2.0, 1.2);
+float searchWorld = clamp(0.30 * SHADOW_SOFTNESS * mix(1.0, 3.0, rainStrength) + texel * 1.5, texel * 2.0, mix(1.2, 2.1, rainStrength));
 float blk = 0.0;
 float blkN = 0.0;
 vec2 leaf = vec2(0.0);
@@ -1621,7 +1574,7 @@ vec3 heldLightColor(int id) {
 if (id == 10024) return vec3(0.20, 0.85, 1.00);
 if (id == 10025) return vec3(1.00, 0.12, 0.04);
 if (id == 10034) return vec3(0.30, 1.00, 0.34);
-if (id == 10050) return vec3(0.70, 0.95, 1.00);
+if (id == 10050 || id == 10057) return vec3(0.70, 0.95, 1.00);
 if (id == 10051) return vec3(0.55, 1.00, 0.45);
 if (id == 10052) return vec3(1.00, 0.62, 0.92);
 if (id == 10054) return vec3(1.00, 0.36, 0.08);
@@ -1783,11 +1736,26 @@ return lc * PI * NoL * D * Vis * F;
 #ifndef LEAF_GLOW
 #define LEAF_GLOW 0.70
 #endif
+#ifndef CROWN_SUN
+#define CROWN_SUN 0.28
+#endif
 #ifndef NEEDLE_GLOW
 #define NEEDLE_GLOW 0.48
 #endif
 #ifndef BLADE_GLOW
 #define BLADE_GLOW 0.60
+#endif
+#ifndef AMID_WALL
+#define AMID_WALL 3.2
+#endif
+#ifndef LAVA_HOLD
+#define LAVA_HOLD 0.40
+#endif
+#ifndef LAVA_PALE
+#define LAVA_PALE 0.30
+#endif
+#ifndef AMID_LAMP
+#define AMID_LAMP 0.36
 #endif
 float gLampShare = 0.0;
 #if DEBUG_VIEW > 0
@@ -1844,6 +1812,7 @@ if (tuft) lambert *= mix(1.0, 0.30, smoothstep(-0.10, 0.80, dot(-s.view, L)));
 vec3 direct = lc * vis * lambert;
 vec3 transmitted = vec3(0.0);
 float against = s.material == MAT_LEAVES || s.material == MAT_VINE ? CROWN_SHAPE * smoothstep(0.10, 0.72, dot(-s.view, L)) * (1.0 - smoothstep(0.36, 0.78, L.y)) : 0.0;
+if (s.material == MAT_LEAVES || s.material == MAT_VINE) direct *= 1.0 + CROWN_SUN * mix(0.35, 1.0, smoothstep(16.0, 64.0, length(s.pos))) * (1.0 - against) * gDayFactor * (1.0 - rainStrength);
 #ifdef SUBSURFACE_SCATTERING
 if (s.sss > 0.0) {
 bool crownLeaf = s.material == MAT_LEAVES;
@@ -1883,7 +1852,9 @@ ambN *= mix(vec3(1.0), s.albedo / max(luminance(s.albedo), 1e-3), 0.40);
 if (s.sss > 0.0) ambN = mix(ambN, fillUp * ambientGain, 0.45 * s.sss);
 if (s.material == MAT_LEAVES || s.material == MAT_VINE) ambN *= 1.0 + mix(0.42, 0.18, gDayFactor) * (1.0 - smoothstep(0.10, 0.45, luminance(s.albedo)));
 ambN *= 1.0 - 0.42 * against;
+#ifndef NO_SKY_WORLD
 if (s.material == MAT_LEAVES && !s.traced) ambN *= mix(0.46, 1.10, smoothstep(0.62, 1.0, s.skyLight));
+#endif
 bool snowy = s.material == MAT_SNOW;
 vec3 aoColor = multiBounceAO(snowy ? pow(s.ao, 1.7) : s.ao, diffAlbedo * (snowy ? 0.45 : 1.0));
 #ifdef NO_SKY_WORLD
@@ -1929,14 +1900,14 @@ vec3 heldHue = blockLightHued(hl, vec3(1.0), 0.0);
 block += heldHue * facing * mix(vec3(1.0), aoColor, 0.5);
 }
 #endif
-block *= mix(1.35, 1.0 + 5.5 * rainStrength, gDayFactor);
+block *= mix(1.35, 1.0 + 5.5 * rainSeen, gDayFactor);
 float dayHere = s.skyLight;
 #ifndef NO_SKY_WORLD
 if (s.traced) dayHere *= mix(0.40, 1.0, smoothstep(0.03, 0.50, luminance(s.indirect) / max(luminance(fillUp), 1e-5)));
 #endif
 block *= 1.0 + mix(2.4, 0.35, inCave) * gDayFactor * (1.0 - smoothstep(0.12, 0.86, dayHere));
 block *= mix(1.0, 0.22, gDayFactor * smoothstep(0.02, 0.30, gSunDir.y) * (1.0 - rainStrength) * sqr(dayHere));
-block /= 1.0 + maxOf(block) * stateFetch(STATE_EXPOSURE).r * (1.0 / 8.0);
+block /= 1.0 + maxOf(block) * stateFetch(STATE_EXPOSURE).r * mix(1.0 / 8.0, 1.0 / AMID_WALL, amidLamps());
 if (s.material == MAT_LAVA) block = vec3(0.0);
 block *= 1.0 - 0.9 * s.emission;
 vec3 minLight = vec3(0.60, 0.72, 1.0) * 0.0042 * MIN_LIGHT * aoColor;
@@ -1948,6 +1919,10 @@ float facing = saturate(dot(N, sd / max(sr, 1.0)) * 0.8 + 0.2);
 ambient += STRIKE_COLOR * gStrikeLand * skyVis * aoColor * (0.16 + 2.4 * facing / (1.0 + sqr(sr / 330.0)));
 }
 vec3 bounced = s.traced ? vec3(0.0) : s.indirect * INDIRECT_STRENGTH * mix(1.0, s.ao, 0.5);
+#ifndef NO_SKY_WORLD
+float lavaDay = smoothstep(0.15, 0.45, gDayFactor);
+if (s.material == MAT_LAVA) diffAlbedo *= mix(1.0, LAVA_PALE, lavaDay);
+#endif
 vec3 color = diffAlbedo * (direct + ambient + block + minLight + bounced) + transmitted;
 #if DEBUG_VIEW > 0
 gDbgDirect = direct + transmitted / max(diffAlbedo, vec3(0.02));
@@ -1991,6 +1966,11 @@ if (s.emission > 0.0) {
 vec3 e = s.albedo * (0.6 + 0.4 * s.albedo / max(maxOf(s.albedo), 1e-3));
 float gain = min(6.5, 5.5 / max(stateFetch(STATE_EXPOSURE).r, 0.25));
 gain /= 1.0 + (s.material == MAT_GLOW_FULL || s.material == MAT_GLOW_PARTIAL ? 2.6 : 0.5) * luminance(s.albedo);
+float held = mix(1.0, AMID_LAMP, amidLamps());
+#ifndef NO_SKY_WORLD
+if (s.material == MAT_LAVA) held = min(held, mix(1.0, LAVA_HOLD, lavaDay));
+#endif
+gain *= held;
 color += e * s.emission * gain * EMISSIVE_STRENGTH;
 }
 return color;
@@ -2052,6 +2032,10 @@ uniform usampler3D voxelTex;
 #ifndef SKY_FILTER
 #define SKY_FILTER 0.66
 #endif
+vec3 skyFilter(vec3 rd) {
+float f = (1.0 - smoothstep(0.10, 0.90, dot(rd, gSunDir))) * gDayFactor * (1.0 - rainStrength);
+return mix(vec3(1.0), SKY_FILTER * vec3(0.92, 0.99, 1.05), f * mix(1.0, 0.42, smoothstep(0.35, 0.80, gSunDir.y)));
+}
 #ifndef SKYLIT
 #define SKYLIT 0.00046
 #endif
@@ -2064,11 +2048,41 @@ uniform usampler3D voxelTex;
 #ifndef SKYLIT_SHADE
 #define SKYLIT_SHADE 0.10
 #endif
+#ifndef SKYLIT_SUN
+#define SKYLIT_SUN vec3(1.06, 1.00, 0.94)
+#endif
 #ifndef SKYLIT_HUE
 #define SKYLIT_HUE vec3(0.22, 0.64, 1.10)
 #endif
 #ifndef AIR_SEA
 #define AIR_SEA 1.0
+#endif
+#ifndef LIT_AIR
+#define LIT_AIR 0.0032
+#endif
+#ifndef LIT_FILL
+#define LIT_FILL 1.0
+#endif
+#ifndef LIT_TAKES
+#define LIT_TAKES 0.70
+#endif
+#ifndef LIT_HIGH
+#define LIT_HIGH 10.0
+#endif
+#ifndef LIT_FROM
+#define LIT_FROM 30.0
+#endif
+#ifndef LIT_FULL
+#define LIT_FULL 105.0
+#endif
+#ifndef LIT_FAR
+#define LIT_FAR vec3(0.80, 0.98, 1.20)
+#endif
+#ifndef LIT_REACH
+#define LIT_REACH 75.0
+#endif
+#ifndef LIT_PEARL
+#define LIT_PEARL 0.62
 #endif
 const float FAR_SEA_LEVEL = 62.9;
 #ifndef MIST_SUN
@@ -2210,6 +2224,11 @@ const float HILLS_NEAR = 1500.0, HILLS_FAR = 12000.0;
 #ifndef HILLS_HEIGHT
 #define HILLS_HEIGHT 1.55
 #endif
+float hillSeen(float size, float pixel) { return saturate((size / max(pixel, 1e-3) - 2.0) * 0.5); }
+float hillCuts(vec2 q, float fine) {
+float a = 1.0 - abs(noise2(q * 0.0078 + 5.0) * 2.0 - 1.0), b = 1.0 - abs(noise2(q * 0.0185 + 9.0) * 2.0 - 1.0);
+return a * 28.0 + b * 12.0 * fine;
+}
 float hillHeight(vec2 q) {
 const mat2 R = mat2(0.8, 0.6, -0.6, 0.8);
 float place = noise2(q * 0.000170 + 3.7) * 0.62 + noise2(R * q * 0.00041 + 9.1) * 0.38;
@@ -2222,12 +2241,35 @@ return (mix(12.0 + 40.0 * b, mount, chain) + d * 15.0 + e * 6.0) * HILLS_HEIGHT;
 }
 const float HILLS_TOP = 634.0 * HILLS_HEIGHT;
 const float HILLS_STEEP = HILLS_TOP / (HILLS_NEAR * 2.1);
+float hillsThere() { return (1.0 - smoothstep(0.15, 0.60, stateFetch(STATE_VOID).r)) * (1.0 - smoothstep(0.55, 1.0, rainStrength)); }
+float hillDistance(vec3 rd) {
+#if !defined FAR_HILLS || defined FAR_TERRAIN || defined NO_SKY_WORLD
+return 1e9;
+#else
+float flat_ = length(rd.xz), s = rd.y / max(flat_, 1e-3);
+if (s > HILLS_STEEP || s < 0.0 || isEyeInWater == 1 || hillsThere() < 0.5) return 1e9;
+vec2 u = rd.xz / flat_;
+float eye = max(cameraPosition.y - 63.0, 2.0), low = mix(1.0, 0.74, inOcean);
+const int N = 30;
+float grow = exp2(log2(HILLS_FAR / HILLS_NEAR) / float(N)), t = HILLS_NEAR, was = -1.0, tWas = t;
+for (int i = 0; i <= N; i++) {
+float most = HILLS_TOP * low * smoothstep(HILLS_NEAR, HILLS_NEAR * 2.3, t), drop = eye + t * t / 12742000.0, h = 0.0;
+if (most - drop > s * t && -drop < s * t) h = hillHeight(cameraPosition.xz + u * t) * (most / HILLS_TOP);
+float up = (h - drop) / t - s;
+if (up >= 0.0) return (i == 0 ? t : mix(tWas, t, saturate(was / min(was - up, -1e-7)))) / max(flat_, 1e-3);
+was = up; tWas = t;
+t *= grow;
+}
+return 1e9;
+#endif
+}
+#ifndef HILLS_DISTANCE_ONLY
 vec4 farHills(vec3 rd, vec3 behind) {
 #if defined FAR_TERRAIN || defined NO_SKY_WORLD
 return vec4(0.0);
 #else
 float flat_ = length(rd.xz), px = 2.0 * gbufferProjectionInverse[1][1] / viewHeight;
-float there = (1.0 - smoothstep(0.15, 0.60, stateFetch(STATE_VOID).r)) * (1.0 - smoothstep(0.55, 1.0, rainStrength));
+float there = hillsThere();
 float s = rd.y / max(flat_, 1e-3);
 if (s > HILLS_STEEP || s < -0.16 || there <= 0.0 || isEyeInWater == 1) return vec4(0.0);
 vec2 u = rd.xz / flat_;
@@ -2255,24 +2297,61 @@ float h0 = at.x;
 if (h0 <= 5.0 && s < 0.0) return vec4(0.0);
 vec3 haze = farHaze(u, rd.y);
 vec3 n = normalize(vec3(h0 - at.y, e, h0 - at.z));
-float rocky = (1.0 - smoothstep(0.80, 0.93, n.y + 0.10 * (noise2(w * 0.013) - 0.5))), white = smoothstep(430.0, 560.0, h0 + 60.0 * (noise2(w * 0.0051) - 0.5) + 60.0 * (n.y - 0.85)) * (1.0 - inDesert);
-white = max(white, 0.8 * max(winterSnow, coldSky));
-vec3 skin = mix(mix(vec3(0.040, 0.056, 0.030), vec3(0.160, 0.115, 0.070), inDesert), vec3(0.120, 0.112, 0.104), rocky);
+float wide = hit * px;
+float cut = 0.0, fine = hillSeen(70.0, wide);
+if (hillSeen(130.0, wide) > 0.0) {
+float d_ = max(wide * 1.5, 9.0);
+vec3 er = vec3(hillCuts(w, fine), hillCuts(w + vec2(d_, 0.0), fine), hillCuts(w + vec2(0.0, d_), fine));
+n = normalize(n + vec3(er.x - er.y, 0.0, er.x - er.z) * (hillSeen(130.0, wide) * 0.9 / d_));
+cut = saturate((er.x - 14.0) / 18.0);
+}
+float patch_ = noise2(w * 0.0047 + 11.0), grain = noise2(w * 0.021 + 3.0);
+float line = 300.0 + 150.0 * (patch_ - 0.5) + 70.0 * (grain - 0.5) * hillSeen(48.0, wide);
+float wood = (1.0 - smoothstep(line - 50.0, line + 30.0, h0)) * smoothstep(0.66, 0.84, n.y + 0.16 * (patch_ - 0.5)) * (1.0 - inDesert);
+float rocky = 1.0 - smoothstep(0.72, 0.90, n.y + 0.14 * (grain - 0.5));
+float layer = noise2(vec2(h0 * 0.085 + patch_ * 2.5, 7.3)) - 0.5;
+vec3 pasture = mix(vec3(0.092, 0.082, 0.050), vec3(0.165, 0.118, 0.072), inDesert);
+vec3 stone = mix(vec3(0.125, 0.112, 0.100), vec3(0.170, 0.104, 0.062), inDesert) * (1.0 + (0.55 + 0.5 * inDesert) * layer * hillSeen(30.0, wide));
+vec3 trees = vec3(0.030, 0.047, 0.027) * (1.0 + 0.9 * (grain - 0.5) * hillSeen(48.0, wide) + 0.5 * (patch_ - 0.5));
+vec3 skin = mix(pasture * (0.85 + 0.30 * patch_), trees, wood);
+skin = mix(skin, stone, rocky * (1.0 - 0.55 * wood));
+float white = smoothstep(420.0, 545.0, h0 + 90.0 * (noise2(w * 0.0051) - 0.5) + 55.0 * (1.0 - cut) * hillSeen(70.0, wide)) * smoothstep(0.52, 0.80, n.y + 0.22 * cut * hillSeen(70.0, wide) - 0.10) * (1.0 - inDesert);
+white = max(white, 0.8 * max(winterSnow, coldSky) * smoothstep(0.55, 0.80, n.y));
 skin = mix(skin, vec3(0.70, 0.74, 0.80), white);
-float lit = mix(1.0, smoothstep(0.30, 0.62, noise2(w * 0.00062 + vec2(gTime * 0.0034, gTime * 0.0013))), 0.70);
-vec3 skyUp = shIrradiance(stateSkySH(), vec3(0.0, 1.0, 0.0));
-vec3 col = skin * (stateFetch(STATE_LIGHT) * 1.24 * max(dot(n, gLightDir), 0.0) * lit + skyUp * (0.55 + 0.45 * n.y));
+float sunlit = 1.0;
+#ifdef CLOUD_SHADOWS
+{
+float near_ = min(hit, 3800.0);
+sunlit = mix(cloudBeam(cloudShadow(vec3(u.x * near_, h0 - cameraPosition.y, u.y * near_), gLightDir)), 1.0, smoothstep(3000.0, 4200.0, hit));
+}
+#endif
+{
+float flat2 = max(length(gLightDir.xz), 1e-3), climb = gLightDir.y / flat2, st = 45.0;
+vec2 to = gLightDir.xz / flat2;
+for (int k = 0; k < 6 && climb < 1.2; k++) {
+float over = hillHeight(w + to * st) * rise - (h0 + climb * st + 6.0);
+sunlit *= 1.0 - smoothstep(-8.0, 26.0, over);
+if (sunlit < 0.02) break;
+st *= 1.75;
+}
+}
+vec3 E = stateFetch(STATE_LIGHT) * (1.24 * mix(1.9, 1.0, gDayFactor));
+vec3 skyLight_ = max(shIrradiance(stateSkySH(), n), vec3(0.0)) * (0.80 * gShadeTint) * (0.62 + 0.38 * n.y);
+vec3 ground = E * max(gLightDir.y, 0.0) * 0.045 * (0.5 - 0.5 * n.y);
+float turned = 1.0 - 0.34 * smoothstep(0.30, -0.35, dot(n, gSunDir)) * gDayFactor;
+vec3 col = skin * (E * max(dot(n, gLightDir), 0.0) * 0.86 * sunlit + (skyLight_ + ground) * turned);
 float lowSun = 1.0 - smoothstep(0.10, 0.50, abs(gSunDir.y));
 vec3 T = exp(-hit * vec3(0.78, 1.0, 1.30) * (1.0 + 6.0 * rainStrength) / mix(HILLS_CLEAR, HILLS_CLEAR * 0.62, lowSun));
 vec3 foot = s < 0.0 ? behind : haze;
 return vec4(mix(foot, col * T + haze * (1.0 - T), 1.0 - exp(-max(h0 - 5.0, 0.0) / 30.0)), there);
 #endif
 }
-vec3 withHills(vec3 color, vec3 rd) {
+#endif
+vec3 withHills(vec3 color, vec3 rd, vec3 undo) {
 #if defined FAR_HILLS && !defined FAR_TERRAIN && !defined NO_SKY_WORLD
 if (rd.y > HILLS_STEEP || rd.y < -0.16) return color;
 vec4 hills = farHills(rd, color);
-return mix(color, hills.rgb, hills.a);
+return mix(color, hills.rgb / max(undo, vec3(0.2)), hills.a);
 #else
 return color;
 #endif
@@ -2372,6 +2451,19 @@ net = mix(1.0, net * net * 0.9 + 0.1, sharp);
 return sun * lit * (cloudBeam(cloudShadow(W, L)) * fresnelDielectric(max(L.y, 0.03), WATER_IOR) * net * nd * 1.7);
 }
 #endif
+#if defined SHORE_WAVES && defined VOXEL_LIGHT && !defined NO_SKY_WORLD
+#define SHORE_ON
+#endif
+const int SHORE_N = 192;
+const int SHORE_PAGES = 3;
+#if defined SHORE_ON && !defined SHORE_WRITER
+uniform sampler2D shoreTexA;
+vec4 shorePage(vec2 xz, int page) {
+vec2 p = clamp((xz + cameraPositionFract.xz) / float(SHORE_N) + 0.5, 0.5 / float(SHORE_N), 1.0 - 0.5 / float(SHORE_N));
+return textureLod(shoreTexA, vec2(p.x, (p.y + float(page)) / float(SHORE_PAGES)), 0.0);
+}
+float broadWater(vec2 xz) { return smoothstep(23.0, 34.0, shorePage(xz, 0).g); }
+#endif
 in vec2 vUv;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
@@ -2469,7 +2561,7 @@ color = renderSkyBackground(rd, pixelAngle);
 color += renderAurora(rd, blueNoise(gl_FragCoord.xy).b);
 #endif
 #if defined HALOS && !defined NO_SKY_WORLD
-if (rd.y > 0.0 && rainStrength < 0.6 && gLightDir.y > -0.02) {
+if (rd.y > -0.03 && rainStrength < 0.6 && gLightDir.y > -0.02) {
 float tc = (CIRRUS_ALT - CLOUD_CAM.y) / max(rd.y, 0.05);
 Weather w = getWeather();
 vec2 xz = rd.xz * tc + CLOUD_CAM.xz;
@@ -2481,20 +2573,18 @@ ice = saturate(cirrusDensity(xz, w) * 2.2) * 0.75 + 0.25 * smoothstep(0.45, 0.95
 ice = max(ice, coldSky * (0.35 + 0.40 * noise2(rd.xz * 3.0 + gTime * 0.02)));
 ice *= 1.0 - smoothstep(0.0, 0.6, rainStrength);
 }
-color += renderHalo(rd, gLightDir, stateFetch(STATE_LIGHT), ice);
+color += renderHalo(rd, gLightDir, stateFetch(STATE_LIGHT), ice) * smoothstep(-0.03, 0.03, rd.y);
 }
 #endif
 vec4 c = sampleClouds(vUv);
 color = color * c.a + c.rgb;
 #ifndef NO_SKY_WORLD
-color = withHills(color, rd);
-#endif
-#if defined BIRDS && !defined NO_SKY_WORLD
-color *= 1.0 - renderBirds(rd, pixelAngle);
+color = withHills(color, rd, isEyeInWater == 0 ? skyFilter(rd) : vec3(1.0));
 #endif
 #ifndef NO_SKY_WORLD
-color = renderRainShafts(rd, color, blueNoise(gl_FragCoord.xy).a);
-color += renderBolt(rd, pixelAngle) * mix(0.45, 1.0, c.a);
+float hillAt = hillDistance(rd);
+color = renderRainShafts(rd, color, blueNoise(gl_FragCoord.xy).a, hillAt);
+if (length(gStrikePos.xz) < hillAt) color += renderBolt(rd, pixelAngle) * mix(0.45, 1.0, c.a);
 #endif
 } else {
 bool hand = depth < 0.56;
@@ -2543,6 +2633,9 @@ if (land < 0.5) sh.blockerDepth = max(sh.blockerDepth, 30.0 * (1.0 - land));
 }
 }
 float cs = cloudShadow(playerPos, env.lightDir);
+#ifdef SHORE_ON
+if (sh.waterDepth > 0.0) gBroad = broadWater(playerPos.xz);
+#endif
 color = shadeSurface(s, env, sh, cs);
 #ifdef LIGHT_OFF_WATER
 if (!hand && s.f0 < 0.9) color += s.albedo * lightOffWater(playerPos, s.normal, env.lightDir, env.lightColor * (SUN_STRENGTH * mix(1.9, 1.0, gDayFactor)));

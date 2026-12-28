@@ -50,7 +50,11 @@ uniform float inCrimson;
 uniform float inWarped;
 uniform float inSoul;
 uniform float inBasalt;
+#ifdef NO_SKY_WORLD
+const float inCave = 0.0;
+#else
 uniform float inCave;
+#endif
 const float PI = 3.14159265358979;
 const float TAU = 6.28318530717959;
 #define saturate(x) clamp(x, 0.0, 1.0)
@@ -75,6 +79,11 @@ vec3 hash33(vec3 p3) {
 p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
 p3 += dot(p3, p3.yxz + 33.33);
 return fract((p3.xxy + p3.yxx) * p3.zyx);
+}
+vec2 unpack2x8(float p) {
+float v = floor(p * 65535.0 + 0.5);
+float hi = floor(v / 256.0);
+return vec2(hi, v - hi * 256.0) / 255.0;
 }
 const vec2 JITTER[16] = vec2[16](vec2(0.0, -0.166666667), vec2(-0.25, 0.166666667), vec2(0.25, -0.388888889), vec2(-0.375, -0.055555556), vec2(0.125, 0.277777778), vec2(-0.125, -0.277777778), vec2(0.375, 0.055555556), vec2(-0.4375, 0.388888889), vec2(0.0625, -0.462962963), vec2(-0.1875, -0.12962963), vec2(0.3125, 0.203703704), vec2(-0.3125, -0.351851852), vec2(0.1875, -0.018518519), vec2(-0.0625, 0.314814815), vec2(0.4375, -0.240740741), vec2(-0.46875, 0.092592593));
 vec2 jitterPixels(int frame) { return JITTER[frame & 15]; }
@@ -127,16 +136,20 @@ float worldFar() { return far; }
 #define sceneDepth0(p) gameDepth0(p)
 #define sceneDepth0uv(u) gameDepth0uv(u)
 #endif
-float worldEdgeFade(vec3 p) {
+float worldEdgeFade(vec3 p, bool water) {
 float d = length(p.xz), r = d / worldFar();
 #ifdef FAR_TERRAIN
 return smoothstep(0.90, 0.99, r);
 #else
 float down = smoothstep(0.05, 0.30, -p.y / max(d, 1.0));
-float sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+float sea = 0.0;
+#ifndef NO_SKY_WORLD
+if (water) sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+#endif
 return smoothstep(mix(mix(1.03, 0.90, down), 0.62, sea), mix(1.08, 0.99, max(down, sea)), r);
 #endif
 }
+float worldEdgeFade(vec3 p) { return worldEdgeFade(p, false); }
 vec3 projectAndDivide(mat4 m, vec3 p) {
 vec4 h = m * vec4(p, 1.0);
 return h.xyz / h.w;
@@ -439,7 +452,7 @@ const int STATE_EXPOSURE = 7;
 vec3 stateFetch(int i) {
 return texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(i, 0), 0).rgb;
 }
-float edgeFadeNow(vec3 p) { return worldEdgeFade(p); }
+float amidLamps() { return saturate(texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(STATE_EXPOSURE, 0), 0).a * 2.0 - 2.0); }
 SH1 stateEnvSH() {
 return SH1(stateFetch(STATE_ENV_SH), stateFetch(STATE_ENV_SH + 1), stateFetch(STATE_ENV_SH + 2), stateFetch(STATE_ENV_SH + 3));
 }
@@ -645,6 +658,7 @@ const vec3 MURK_ABSORB = vec3(0.460, 0.215, 0.250) / WATER_CLARITY;
 const vec3 MURK_SCATTER = vec3(0.0060, 0.0125, 0.0105) / WATER_CLARITY;
 #define WATER_SCATTER (mix(mix(LAKE_SCATTER, MURK_SCATTER, inSwamp), SEA_SCATTER, SEA_HERE))
 #define WATER_EXT (mix(mix(LAKE_ABSORB + LAKE_SCATTER, MURK_ABSORB + MURK_SCATTER, inSwamp), SEA_ABSORB + SEA_SCATTER, SEA_HERE))
+const float WATER_IOR = 1.333;
 vec3 waterTransmittance(float d) { return exp(-WATER_EXT * max(d, 0.0)); }
 #ifndef LAKE_CALM_BIG
 #define LAKE_CALM_BIG 0.55
@@ -775,8 +789,9 @@ return saturate(max(dawn, max(dusk, night))) * (MORNING_MIST * M_MIST) * (1.0 - 
 #define VALLEY_AIR 1.0
 #endif
 const float VALLEY_H = 11.0;
+float rainRoof(vec3 p) { return 0.0; }
 float valleyFloor() {
-return clamp(cameraPosition.y - 14.0, 63.0, 84.0);
+return min(clamp(cameraPosition.y - 14.0, 63.0, 84.0), cameraPosition.y - 2.0);
 }
 float valleyAir(Haze hz) {
 float t = float(worldTime);
@@ -831,14 +846,19 @@ float valleyNear(float t) { return smoothstep(18.0, 175.0, t); }
 #ifndef SKYLIT_SHADE
 #define SKYLIT_SHADE 0.10
 #endif
+#ifndef SKYLIT_SUN
+#define SKYLIT_SUN vec3(1.06, 1.00, 0.94)
+#endif
 #ifndef SKYLIT_HUE
 #define SKYLIT_HUE vec3(0.22, 0.64, 1.10)
 #endif
-vec3 skylitAir(float t, vec3 amb, float cosSun) {
+float litAgainst(float cosSun) { return smoothstep(-0.30, 0.45, cosSun) * (1.0 - smoothstep(0.34, 0.62, gSunDir.y)); }
+vec3 skylitAir(float t, vec3 amb, float cosSun, float sunny) {
 float day = smoothstep(-0.10, 0.08, gSunDir.y), high = smoothstep(0.35, 0.85, gSunDir.y);
 t = t * t / (t + 18.0);
 vec3 own = amb / max(luminance(amb), 1e-6);
 vec3 hue = mix(own, SKYLIT_HUE / luminance(SKYLIT_HUE), smoothstep(0.0, 0.16, gSunDir.y));
+hue = mix(hue, SKYLIT_SUN / luminance(SKYLIT_SUN), 0.66 * (1.0 - max(litAgainst(cosSun), 0.85 * inJungle)) * sunny * smoothstep(0.02, 0.20, gSunDir.y) * (1.0 - smoothstep(220.0, 700.0, t)));
 return hue * (mix(1.0, SKYLIT_AHEAD, smoothstep(-0.10, 0.85, cosSun)) / max(stateFetch(STATE_EXPOSURE).r, 0.25)) * (SKYLIT * (1.0 + 1.1 * inJungle) * SKYLIT_REACH * (1.0 - exp(-t / SKYLIT_REACH)) * day * mix(0.55, 1.0, smoothstep(0.15, 0.50, gSunDir.y)) * mix(1.0, 0.72, high) * AIR_BODY * M_AIR * (1.0 - 0.75 * rainStrength));
 }
 #ifndef AIR_SEA
@@ -857,6 +877,45 @@ float n = noise2(q.xz * 0.019 + vec2(q.y * 0.031, 0.0) + vec2(gTime * 0.011, -gT
 + noise2(q.xz * 0.053 + vec2(0.0, q.y * 0.083) - vec2(gTime * 0.017, gTime * 0.012)) * 0.40;
 return smoothstep(0.5, 10.0, t) * exp(-t / BODY_REACH) * exp2(-max(q.y - floorY, 0.0) / BODY_HIGH) * (0.10 + 4.2 * n * n * n);
 }
+#ifndef LIT_AIR
+#define LIT_AIR 0.0032
+#endif
+#ifndef LIT_FILL
+#define LIT_FILL 1.0
+#endif
+#ifndef LIT_TAKES
+#define LIT_TAKES 0.70
+#endif
+#ifndef LIT_HIGH
+#define LIT_HIGH 10.0
+#endif
+#ifndef LIT_FROM
+#define LIT_FROM 30.0
+#endif
+#ifndef LIT_FULL
+#define LIT_FULL 105.0
+#endif
+#ifndef LIT_FAR
+#define LIT_FAR vec3(0.80, 0.98, 1.20)
+#endif
+#ifndef LIT_REACH
+#define LIT_REACH 75.0
+#endif
+#ifndef LIT_PEARL
+#define LIT_PEARL 0.62
+#endif
+float litAir() {
+float up = smoothstep(-0.10, 0.12, gSunDir.y), noon = smoothstep(0.55, 0.95, gSunDir.y);
+return LIT_AIR * up * mix(1.0, 0.72, noon) * AIR_BODY * M_AIR * (1.0 - rainStrength) * (1.0 - 0.75 * inDesert) * (1.0 - 0.85 * inJungle) * (1.0 - 0.60 * inSwamp);
+}
+float litPhase(float cosT) { float p = mix(phaseHG(cosT, 0.76), phaseHG(cosT, 0.30), 0.42); return LIT_FILL * 0.0796 + 0.60 * p / (1.0 + BODY_KNEE * p); }
+vec3 litSunlight(vec3 E, float cosT) { vec3 g = airSunTint(); return E * mix(vec3(1.0), mix(vec3(1.0), g / luminance(g), 0.70 * (1.0 - rainStrength)), 0.30) * litPhase(cosT); }
+vec3 litSkylight(vec3 amb) { return mix(amb, vec3(luminance(amb)) * vec3(1.05, 1.00, 1.03), LIT_PEARL); }
+vec3 litTone(float t) { return mix(vec3(1.0), LIT_FAR, smoothstep(60.0, 180.0, t)); }
+float litAt(vec3 q, float t, float floorY) {
+float h = max(q.y - floorY, 0.0), n = noise2(q.xz * 0.021 + vec2(gTime * 0.009, q.y * 0.045 - gTime * 0.006));
+return (0.76 * exp2(-max(h - 1.5, 0.0) / LIT_HIGH) + 0.24 * exp2(-h / 46.0)) * smoothstep(LIT_FROM, LIT_FULL, t) * exp(-t / LIT_REACH) * (0.62 + 0.76 * n);
+}
 vec4 biomeAir() {
 #ifdef BIOME_AIR
 vec4 a = vec4(0.58, 0.70, 0.46, 1.0) * (inSwamp * 0.0062)
@@ -868,7 +927,7 @@ return vec4(a.rgb / max(a.a, 1e-7), a.a);
 return vec4(0.0);
 #endif
 }
-FogMedium fogMedium(vec3 worldPos, float mist, Haze hz, float rainHere) {
+FogMedium fogMedium(vec3 worldPos, float mist, Haze hz, float rainHere, float roofed) {
 float h = worldPos.y - FOG_SEA_LEVEL;
 vec2 pr = airProfile(h);
 FogMedium m;
@@ -878,20 +937,29 @@ m.extH = hz.ext * pr.y;
 m.scaM = 0.0;
 m.extM = 0.0;
 m.tint = vec3(1.0);
+float outside = 1.0 - eyeIndoors() * (1.0 - smoothstep(5.0, 16.0, length(worldPos - cameraPosition))), falls = outside;
+#ifdef RAIN_ROOF_MAP
+falls *= 1.0 - roofed;
+outside *= 1.0 - roofed * eyeIndoors();
+#else
+outside *= 1.0 - inCave * eyeIndoors();
+falls = outside;
+#endif
 if (mist > 0.001) {
 vec3 q = worldPos * 0.011 + vec3(gTime * 0.012, 0.0, gTime * 0.007);
 float n = noise2(q.xz + q.y * 0.6) * 0.6 + noise2(q.xz * 2.3 + 7.1 - q.y) * 0.4;
-float d = mist * 0.0062 * exp(-max(h, 0.0) / 12.0) * (0.12 + 2.6 * n * n * n) * (1.0 - eyeIndoors() * (1.0 - smoothstep(5.0, 16.0, length(worldPos - cameraPosition))));
+float d = mist * 0.0062 * exp(-max(h, 0.0) / 12.0) * (0.12 + 2.6 * n * n * n) * outside;
 float top = 15.0 + 17.0 * noise2(worldPos.xz * 0.0046 + vec2(gTime * 0.004, 11.0));
-d += mist * 0.0032 * (1.0 - smoothstep(top - 12.0, top + 9.0, h)) * (0.45 + 0.9 * n) * gGolden;
+d += mist * 0.0032 * (1.0 - smoothstep(top - 12.0, top + 9.0, h)) * (0.45 + 0.9 * n) * gGolden * outside;
 m.scaM += d;
 m.extM += d;
 }
 #ifdef VOLUMETRIC_AIR
-{
+float damp = dampNow(hz);
+if (damp > 0.0) {
 vec3 q = worldPos * vec3(0.0085, 0.020, 0.0085) + vec3(gTime * 0.008, -gTime * 0.002, gTime * 0.005);
 float n = noise2(q.xz + q.y) * 0.62 + noise2(q.xz * 2.7 - q.y * 1.6 + 9.0) * 0.38;
-float d = AIR_BODY * M_AIR * dampNow(hz) * exp(-max(h - 2.0, 0.0) / AIR_DAMP_H) * (0.15 + 2.6 * n * n * n);
+float d = AIR_BODY * M_AIR * damp * exp(-max(h - 2.0, 0.0) / AIR_DAMP_H) * (0.15 + 2.6 * n * n * n);
 m.scaM += d * 0.97;
 m.extM += d;
 }
@@ -913,7 +981,7 @@ float under = (1.0 - smoothstep(CLOUD_ALTITUDE - 30.0, CLOUD_ALTITUDE + 20.0, wo
 float d = rainStrength * mix(mix(0.00030, 0.0009, thunderStrength), mix(0.0034, 0.0050, thunderStrength), curtain * curtain) * under * rainHere;
 d += stormMist() * mix(0.55, 1.55, curtain) * exp(-max(worldPos.y - FOG_SEA_LEVEL, 0.0) / STORM_MIST_H);
 d += rainStrength * 0.0007 * (0.4 + 1.2 * n * n) * exp(-max(worldPos.y - FOG_SEA_LEVEL, 0.0) / 12.0);
-d *= (1.0 - max(dryStorm, snowStorm)) * (1.0 - eyeIndoors() * (1.0 - smoothstep(5.0, 16.0, length(worldPos - cameraPosition))));
+d *= (1.0 - max(dryStorm, snowStorm)) * falls;
 m.scaM += d * 0.93;
 m.extM += d;
 }
@@ -931,7 +999,7 @@ float n = noise2(q.xz + q.y) * 0.60 + noise2(q.xz * 2.9 - q.y * 1.7 + 5.0) * 0.4
 float wall = noise2(worldPos.xz * 0.0031 - vec2(gTime * 0.14, gTime * 0.05));
 bool sand = dryStorm > snowStorm;
 float d = gale * (0.2 + 2.2 * n * n) * mix(0.55, 1.6, wall) * mix(0.0025, 0.0150, sand ? 1.0 : 0.0);
-d *= exp(-max(h - 8.0, 0.0) / (sand ? 62.0 : 48.0));
+d *= exp(-max(h - 8.0, 0.0) / (sand ? 62.0 : 48.0)) * outside;
 vec3 c = sand ? vec3(1.0, 0.66, 0.34) : vec3(0.74, 0.84, 1.0);
 m.tint = mix(m.tint, c, d / max(d + m.scaM, 1e-6));
 m.scaM += d * (sand ? 0.93 : 0.98);
@@ -956,6 +1024,23 @@ vec3 c = voxelCoord(p);
 float f = voxelFade(c);
 return f > 0.0 ? textureLod(floodTexA, c / vec3(VOX_SIZE), 0.0).rgb * f : vec3(0.0);
 }
+#endif
+#if defined SHORE_WAVES && defined VOXEL_LIGHT && !defined NO_SKY_WORLD
+#define SHORE_ON
+#endif
+const int SHORE_N = 192;
+const int SHORE_PAGES = 3;
+#if defined SHORE_ON && !defined SHORE_WRITER
+uniform sampler2D shoreTexA;
+vec4 shoreTexel(vec2 xz) { return texelFetch(shoreTexA, clamp(ivec2(floor(xz + cameraPositionFract.xz)) + SHORE_N / 2, ivec2(0), ivec2(SHORE_N - 1)), 0); }
+vec4 shorePage(vec2 xz, int page) {
+vec2 p = clamp((xz + cameraPositionFract.xz) / float(SHORE_N) + 0.5, 0.5 / float(SHORE_N), 1.0 - 0.5 / float(SHORE_N));
+return textureLod(shoreTexA, vec2(p.x, (p.y + float(page)) / float(SHORE_PAGES)), 0.0);
+}
+float broadWater(vec2 xz) { return smoothstep(23.0, 34.0, shorePage(xz, 0).g); }
+#ifdef SPRAY_SHADOW
+vec4 fogShadow(vec3 p, out float waterDepth);
+#endif
 #endif
 #ifdef NO_SKY_WORLD
 const float LAVA_LEVEL = 31.9;
@@ -1048,6 +1133,7 @@ return d * (0.85 + 0.30 * exp(-h / 9.0));
 #endif
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
+uniform sampler2D colortex1;
 #if defined CLOUDS && defined SUN_SHAFTS
 uniform sampler2D colortex6;
 #endif
@@ -1086,13 +1172,16 @@ if (edge > 0.98) return vec4(1.0);
 vec3 sp = shadowDistort(clip) * 0.5 + 0.5;
 float v1 = texture(shadowtex1HW, sp);
 vec3 light = vec3(v1);
+if (v1 <= 0.01) return vec4(light, v1);
 float v0 = texture(shadowtex0HW, sp);
 if (v0 < v1 - 0.01) {
 if (textureLod(shadowcolor1, sp.xy, 0.0).r > 0.5) {
 float z0 = textureLod(shadowtex0, sp.xy, 0.0).r;
 waterDepth = max(sp.z - z0, 0.0) / (0.5 * SHADOW_Z_SCALE * abs(shadowProjection[2][2]));
 } else {
+#ifdef COLORED_SHADOWS
 light = v1 * mix(textureLod(shadowcolor0, sp.xy, 0.0).rgb, vec3(1.0), v0);
+#endif
 }
 }
 return vec4(light, v1);
@@ -1102,8 +1191,11 @@ vec3 sunInWater(vec3 p, vec3 L, vec3 sunlight, float clear, out float wd) {
 vec4 sh = fogShadow(p, wd);
 vec3 sun = sunlight * sh.rgb * cloudShadow(p, L) * 0.97;
 if (wd > 0.0) {
-vec2 top = waterCoord(p + L * wd);
-sun *= waterTransmittance(wd * 0.80 * clear) * mix(1.0, waterCaustics(top, gTime, wd), 0.6);
+float ly = max(L.y, 0.02), down = wd * ly, cosW = sqrt(1.0 - (1.0 - ly * ly) / (WATER_IOR * WATER_IOR));
+bool tank = clear < 0.999;
+float path = tank ? wd : down / cosW;
+vec2 top = waterCoord(p + (tank ? L : normalize(vec3(L.x / WATER_IOR, cosW, L.z / WATER_IOR))) * path);
+sun *= waterTransmittance(path * 0.80 * clear) * mix(1.0, waterCaustics(top, gTime, tank ? wd : down), 0.6) * (tank ? 1.0 : ly / cosW);
 float sw = noise2(top * 0.27 + vec2(gTime * 0.11, -gTime * 0.07)) * 0.60
 + noise2(top * 0.71 - vec2(gTime * 0.16, gTime * 0.10)) * 0.40;
 float shaft = smoothstep(0.40, 0.74, sw);
@@ -1121,6 +1213,19 @@ const float FOG_SCALE = 0.5;
 #ifndef BEAM_CONTRAST
 #define BEAM_CONTRAST 0.62
 #endif
+#ifndef EMBER_AIR
+#define EMBER_AIR 0.0082
+#endif
+float emberAir(vec3 w, float t) {
+float h = max(w.y - LAVA_LEVEL, 0.0);
+float n = noise2(w.xz * 0.024 + vec2(w.y * 0.041 - gTime * 0.029, gTime * 0.015)) * 0.62 + noise2(w.xz * 0.071 - vec2(gTime * 0.043, w.y * 0.093)) * 0.38;
+return EMBER_AIR * (0.12 + 3.0 * n * n * n) * (0.48 + 0.75 * exp(-h / 18.0)) * smoothstep(10.0, 48.0, t) * hellMix1(1.0, 0.85, 0.36, 0.28, 0.70) * AIR_BODY * M_AIR;
+}
+vec3 emberLight(vec3 w, float sight) {
+float h = max(w.y - LAVA_LEVEL, 0.0);
+return dimFogRadiance() * hellMix1(1.05, 1.15, 1.20, 1.10, 1.15)
++ lavaGlow(w.y) * (0.18 + 1.00 * exp(-h / 14.0)) * mix(0.18, 1.50, sight) * hellMix1(1.0, 0.60, 0.18, 0.12, 0.45) * vec3(1.0, 1.02, 1.04);
+}
 void main() {
 fogScatter = vec4(0.0);
 fogTrans = vec4(1.0);
@@ -1158,7 +1263,7 @@ if (o < 1.0) { dist = ts; sky = false; open = o; depth = 0.99; }
 else
 #endif
 #ifndef NO_SKY_WORLD
-if (!sky && depth >= 0.56 && isEyeInWater == 0) open = edgeFadeNow(rd * dist);
+if (!sky && depth >= 0.56 && isEyeInWater == 0) open = worldEdgeFade(rd * dist, textureLod(depthtex0, uv, 0.0).r < textureLod(depthtex1, uv, 0.0).r - 1e-7);
 #endif
 vec3 S = vec3(0.0);
 vec3 T = vec3(1.0);
@@ -1166,6 +1271,13 @@ float airLit = 0.0, airAll = 1e-3;
 float lampAir = 0.0;
 if (isEyeInWater == 1) {
 float maxD = min(dist, 72.0);
+float skyOver = float(eyeBrightnessSmooth.y) / 240.0;
+#ifdef SHORE_ON
+gBroad = broadWater(vec2(0.0));
+float over = shoreTexel(vec2(0.0)).b - 999.1 - cameraPosition.y;
+float ground = texelFetch(shoreTexA, ivec2(SHORE_N / 2, SHORE_N / 2 + 2 * SHORE_N), 0).r;
+if (over > 0.0 && (over < ground + 1.0 || ground > 23.5)) skyOver = saturate(skyOver + over / 15.0) * (1.0 - smoothstep(22.0, 46.0, over));
+#endif
 const int N = VL_STEPS;
 float phase = waterPhase(cosT);
 vec3 scat = WATER_SCATTER * 1.35;
@@ -1179,7 +1291,7 @@ prev = t1;
 vec3 p = rd * t;
 float wd;
 vec3 sun = sunInWater(p, L, lightIrr, 1.0, wd);
-vec3 amb = ambShade * exp(-WATER_EXT * max(wd, 0.0) * max(L.y, 0.25) * 1.4) * float(eyeBrightnessSmooth.y) / 240.0;
+vec3 amb = ambShade * exp(-WATER_EXT * max(wd, 0.0) * max(L.y, 0.25) * 1.4) * skyOver;
 vec3 Sin = scat * (sun * phase + amb);
 vec3 Tstep = exp(-WATER_EXT * dt);
 S += T * Sin * (1.0 - Tstep) / WATER_EXT;
@@ -1201,18 +1313,28 @@ stride = (dense ? 2.6 : 6.5) * (1.0 + t * 0.011) * (44.0 / float(NN) + 0.20);
 float dt = min(stride, maxN - t);
 vec3 p = rd * (t + dt * noise.x), w = p + cameraPosition;
 t += dt;
-float smoke = hellSmoke(w, true) * inside * smoothstep(3.0, 24.0, t);
+float smoke = hellSmoke(w, true) * inside * smoothstep(0.5, 9.0, t);
 dense = smoke > 1e-4;
-float haze = hellHaze(w);
-float ext = smoke + haze;
+float haze = hellHaze(w), ember = emberAir(w, t);
+float ext = smoke + haze + ember;
 float sight = lavaSight(p, 1.6);
 vec3 J = (air * mix(0.45, 0.85, sight) + lavaGlow(w.y) * (0.045 + 0.32 * exp(-max(w.y - 32.0, 0.0) / 9.0)) * mix(0.04, 2.3, sight)) * haze;
 if (dense) J += smokeLight(w, p, smoke) * smoke * mix(0.30, 1.0, sight);
+J += emberLight(w, sight) * ember;
 float Ts = exp(-ext * dt);
 S += T * J / max(ext, 1e-7) * (1.0 - Ts);
 T *= Ts;
 if (T.x < 0.012) break;
 }
+#ifdef FAR_TERRAIN
+if (!sky && dist > maxN + 1.0) {
+float left = dist - maxN;
+vec3 mid = rd * (maxN + left * 0.5) + cameraPosition;
+float ext = (hellHaze(mid) + hellHaze(mid - rd * (left * 0.3)) + hellHaze(mid + rd * (left * 0.3))) / 3.0 + emberAir(mid, 100.0) * 0.35, Ts = exp(-ext * left);
+S += T * air * (0.65 * (1.0 - Ts));
+T *= Ts;
+}
+#endif
 }
 #else
 else {
@@ -1234,8 +1356,7 @@ vec3 pH = phaseAirMie(cosT) * airSunTint();
 float pM = mix(phaseHG(cosT, 0.86), phaseHG(cosT, -0.30), 0.10);
 float pM2 = 0.5 * phaseHG(cosT, 0.43) + 0.25 * phaseHG(cosT, 0.21);
 vec3 Lv = worldDirToView(L);
-float litHere = ridgeShadow(vec3(0.0), L), litThere = 1.0;
-if (litHere < 0.99 || dist > shadowDistance * 0.8) litThere = sky ? 1.0 : (dist > shadowDistance * 0.8 ? farShadow(viewPos, Lv, noise.z, 0.0) : ridgeShadow(rd * dist, L));
+float litHere = ridgeShadow(vec3(0.0), L), litThere = sky ? 1.0 : (dist > shadowDistance * 0.8 ? farShadow(viewPos, Lv, noise.z, 0.0) : ridgeShadow(rd * dist, L));
 bool sunIsLight = dot(L, gSunDir) > 0.0;
 vec3 gain = sunIsLight ? atmSkyGain(gSunDir.y) : vec3(1.0);
 vec3 Ed = lightIrr * gain;
@@ -1260,8 +1381,10 @@ float pB = mix(phaseHG(cosT, 0.76), phaseHG(cosT, 0.30), 0.42);
 pB = pB / (1.0 + BODY_KNEE * pB);
 vec3 bodySun = Ed * mix(vec3(1.0), gold, BODY_GOLD) * pB;
 vec3 bodySky = BODY_SKY * (luminance(ambMean) * mix(0.6, 1.5, smoothstep(-0.45, 0.35, rd.y)));
+float lit = litAir() * (1.0 - litAgainst(cosT)) * (1.0 - eyeIndoors()) * (1.0 - inCave) * (sky ? mix(1.0, 0.26, smoothstep(-0.005, 0.07, rd.y)) * (1.0 - smoothstep(0.08, 0.36, rd.y)) : 1.0);
+vec3 litSun = litSunlight(Ed, cosT), litSky = litSkylight(ambMean);
 #else
-const float body = 0.0;
+const float body = 0.0, lit = 0.0;
 #endif
 vec3 ambMist = ambMean;
 {
@@ -1288,7 +1411,7 @@ vec3 p = rd * t;
 float rainHere = 1.0;
 if (rainStrength > 0.01 && thunderStrength < 0.99)
 rainHere = mix(1.0, 0.22, smoothstep(0.30, 0.85, cloudShadow(vec3(p.x, CLOUD_ALTITUDE - cameraPosition.y, p.z), L)) * (1.0 - thunderStrength));
-FogMedium m = fogMedium(p + cameraPosition - vec3(0.0, airBase, 0.0), mist, hz, rainHere);
+FogMedium m = fogMedium(p + cameraPosition - vec3(0.0, airBase, 0.0), mist, hz, rainHere, mist > 0.001 || rainStrength > 0.001 ? rainRoof(p) : 0.0);
 float clearAir = (1.0 - open) * airStretch(t, thinHere);
 m.scaR *= clearAir;
 m.scaH *= clearAir;
@@ -1312,6 +1435,7 @@ if (body > 1e-5) {
 here = body * bodyAt(p + cameraPosition, t, valeY);
 m.extM += here * BODY_TAKES;
 }
+float shine = lit > 1e-6 ? lit * litAt(p + cameraPosition, t, valeY) : 0.0;
 float wd;
 vec4 sh = fogShadow(p, wd);
 if (wd > 0.0) sh.rgb *= waterTransmittance(min(wd, 5.0));
@@ -1342,12 +1466,13 @@ float thick = 1.0 - exp(-m.extM * 60.0);
 Sin += m.scaM * m.tint * (Ed * gold * (through * ridge * (1.0 - 0.6 * rainStrength) * thick * pM2) + ambMist * aside * beside);
 #ifdef VOLUMETRIC_AIR
 if (here > 0.0) Sin += here * (bodySun * sh.rgb * (through * ridge) + bodySky * mix(1.0, beside, 0.55));
+if (shine > 0.0) Sin += shine * litTone(t) * (litSun * sh.rgb * (through * ridge) + litSky * (mix(0.38, 1.0, sh.a) * mix(1.0, beside, 0.40)));
 #endif
 if (gStrike > 0.01) {
 vec3 sq = p - gStrikePos;
 Sin += (m.scaM + m.scaH) * STRIKE_COLOR * gStrikeLand * (0.05 + 1.1 / (1.0 + dot(sq, sq) / 60000.0));
 }
-vec3 ext = max(m.scaR + m.extH + vec3(m.extM), vec3(1e-9));
+vec3 ext = max(m.scaR + m.extH + vec3(m.extM + shine * LIT_TAKES), vec3(1e-9));
 vec3 Tstep = exp(-ext * dt);
 S += T * Sin * (1.0 - Tstep) / ext;
 T *= Tstep;
@@ -1390,7 +1515,7 @@ if (isEyeInWater == 0) {
 float outside = sqr(saturate(float(eyeBrightnessSmooth.y) / 240.0)) * (1.0 - eyeIndoors()) * (1.0 - inCave);
 if (outside > 0.002) {
 float lit = mix(mix(SKYLIT_SHADE, 0.85, smoothstep(0.30, 0.70, gSunDir.y)), 1.0, max(saturate(airLit / airAll), open));
-S += skylitAir(mix(min(dist, 4000.0), 90.0, open), ambMean, dot(rd, gSunDir)) * (outside * lit);
+S += skylitAir(mix(min(dist, 4000.0), 90.0, open), ambMean, dot(rd, gSunDir), saturate(airLit / airAll) * (1.0 - open)) * (outside * lit);
 }
 }
 #endif
@@ -1399,7 +1524,11 @@ if (isEyeInWater == 0) S *= airHue(dot(rd, gSunDir));
 #endif
 #if defined CAVE_FOG && !defined NO_SKY_WORLD
 if (inCave > 0.003 && isEyeInWater == 0) {
-float Tc = exp(-0.016 * min(dist, 400.0) * inCave);
+ivec2 at = ivec2(uv * viewSize());
+float skySees = unpack2x8(texelFetch(colortex1, at, 0).a).y, depthBehind = texelFetch(depthtex1, at, 0).r;
+if (!sky && depthBehind > depth) skySees += max(-rd.y * (length(screenToView(uv, depthBehind)) - dist), 0.0) / 15.0;
+float beyond = max(open, smoothstep(0.30, 0.80, skySees));
+float Tc = exp(-0.016 * min(dist, mix(400.0, 12.0, beyond)) * inCave * eyeIndoors());
 S = S * Tc + vec3(0.42, 0.66, 1.0) * 0.0016 * MIN_LIGHT * (1.0 - Tc);
 T *= Tc;
 }
@@ -1474,8 +1603,11 @@ float damp = 0.10;
 float damp = (0.62 + 1.2 * rainStrength + 1.4 * fogMistAmount()) * mix(1.0, 1.6 + 3.4 * rainStrength, gDayFactor);
 damp *= 1.0 - 0.97 * smoothstep(0.04, 0.32, gSunDir.y) * (1.0 - rainStrength) * sqr(saturate(float(eyeBrightnessSmooth.y) / 240.0));
 #endif
+#ifndef AMID_AIR
+#define AMID_AIR 12.0
+#endif
 glow *= dtG * damp * (isEyeInWater == 1 ? 0.5 : 1.0) * 0.52 * LIGHT_GLOW_STRENGTH * (1.0 - 0.35 * rainStrength * gDayFactor);
-glow /= 1.0 + 2.3 * stateFetch(STATE_EXPOSURE).r * maxOf(glow);
+glow /= 1.0 + mix(2.3, AMID_AIR, amidLamps()) * stateFetch(STATE_EXPOSURE).r * maxOf(glow);
 S += glow;
 lampAir = luminance(glow);
 }

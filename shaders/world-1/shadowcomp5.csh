@@ -62,6 +62,14 @@ vec4 bed = known ? cell(from, 2) : vec4(0.0);
 bool water = own.b > 0.0;
 float level = abs(own.b);
 int base = cameraPositionInt.y - VOX_SIZE.y / 2;
+if (known && bed.a > 0.5) {
+ivec2 q = clamp(from + ivec2(sign(vec2(SHORE_N / 2) - vec2(p) - 0.5)), ivec2(0), HI);
+vec4 n = cell(q, 0);
+put(p, 0, n);
+put(p, 1, vec4(vec3(n.b > 0.0 ? 1.0 : 0.0), cell(q, 1).a));
+put(p, 2, vec4(cell(q, 2).r, 0.0, 0.0, 1.0));
+return;
+}
 float heat = 0.0, open = 0.0, beach = 0.0, bw = 0.0, near_ = -1.0, best = 0.0, deep = 0.0, dw = 0.0, calm = 0.0;
 for (int k = 0; k < 9; k++) {
 if (k == 4) continue;

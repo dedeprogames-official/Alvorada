@@ -227,7 +227,7 @@ vMaterial = MAT_HAND;
 vMaterial = MAT_UNLIT;
 #endif
 vec3 viewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
-#ifdef CARVED_FACES
+#if defined CARVED_FACES || (defined GB_TERRAIN && defined WEAR)
 if ((gl_VertexID & 3) == 0 && dot(viewPos, viewPos) < 110.0 * 110.0) {
 uint entry = 0u;
 ivec3 block = ivec3(0);
@@ -237,7 +237,9 @@ if (textureSize(normals, 0).x > 1 && textureLod(gtexture, mc_midTexCoord, 4.0).a
 entry = wearWrite((gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz, at_midBlock.xyz / 64.0, gl_Normal, at_tangent.xyz, vUv, vSprite, vec2(textureSize(gtexture, 0)),
 (vMaterial + int(mc_Entity.x + 0.5) * 5) * 2 + (minOf(gl_Color.rgb) < 0.98 ? 1 : 0), block, side);
 #endif
+#ifdef CARVED_FACES
 carveAsk(textureSize(gtexture, 0), vSprite, carveKind(mc_Entity.x, vMaterial), entry, block, side);
+#endif
 }
 #endif
 vNormal = normalize(mat3(gbufferModelViewInverse) * (gl_NormalMatrix * gl_Normal));

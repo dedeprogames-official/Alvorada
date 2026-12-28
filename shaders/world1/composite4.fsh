@@ -353,7 +353,8 @@ initGlobals();
 vec2 bend = heatHaze(px);
 if (bend != vec2(0.0)) {
 vec2 at = clamp(vUv + bend, viewTexel(), 1.0 - viewTexel());
-if (sceneDepth0uv(at) >= 0.56) color = textureLod(colortex0, at, 0.0).rgb;
+float z1 = sceneDepth0uv(at), z0 = sceneDepth0(px);
+if (z1 >= 0.56 && (z1 >= SKY_DEPTH || (z0 < SKY_DEPTH && linearDepth(z1) > 0.85 * linearDepth(z0)))) color = textureLod(colortex0, at, 0.0).rgb;
 }
 #endif
 #if DOF_MODE > 0
@@ -367,7 +368,7 @@ vec3 p = viewToPlayer(screenToView(vUv, depth));
 vec4 pc = depth >= SKY_DEPTH ? gbufferPreviousProjection * vec4(mat3(gbufferPreviousModelView) * p, 1.0)
 : gbufferPreviousProjection * (gbufferPreviousModelView * vec4(p + (cameraPosition - previousCameraPosition), 1.0));
 vec2 v = vUv - (pc.xy / pc.w * 0.5 + 0.5);
-v *= clamp(MOTION_BLUR_STRENGTH * 0.5 * (1.0 / 60.0) / max(frameTime, 1e-3), 0.0, 1.5);
+v *= clamp(MOTION_BLUR_STRENGTH * 0.5 * (1.0 / 60.0) / max(frameTime, 1e-3), 0.0, 6.0);
 float len = length(v * viewSize());
 if (len > 1.0 && pc.w > 0.0) {
 v *= min(1.0, 0.04 * viewHeight / len);

@@ -24,7 +24,8 @@ vec3 seasonColor(vec3 lin, vec3 wp, bool leaves) {
     float y = yearNow + early * 0.5;
     float spring = max(1.0 - abs(y - 0.5) * 1.25, 0.0) + max(1.0 - abs(y - 4.5) * 1.25, 0.0);
     float autumn = smoothstep(2.0, 2.45, y) * (1.0 - smoothstep(3.0, 3.4, y));
-    float winter = max(smoothstep(3.0, 3.4, y), 1.0 - smoothstep(-0.1, 0.25, y));
+    // (the year is a ring: the turn from its last day to its first must not be seen)
+    float round_ = y < 2.0 ? y + 4.0 : y, winter = smoothstep(3.0, 3.4, round_) * (1.0 - smoothstep(4.0, 4.25, round_));
     float l = luminance(lin);
     vec3 springC = vec3(0.86, 1.08, 0.30), autumnC, winterC;
     if (leaves) {
@@ -256,11 +257,16 @@ float rainCrowns(vec3 wp, vec3 rel) {
 void surfaceWeather(inout GBufferData g, inout vec3 srgb, vec3 tint, vec3 wp, float reliefDeep, bool ownRelief) {
     int mat = g.material;
     float dist = length(wp - cameraPosition);
+    float dry = 0.0;
+#ifdef RAIN_ROOF
+    if (max(soak, snowCover) > 0.005 && g.skyLight > 0.93) dry = rainRoof(wp - cameraPosition + g.flatNormal * 0.3);
+#endif
 #if defined RAIN_PUDDLES
     // Rain soaks what lies open to the sky. First everything darkens and takes on a sheen, then water
     // gathers in the low spots, and the longer it rains the further the puddles spread.
     // (full sky light only: under water and under a roof it is one step darker)
-    if (soak > 0.01 && g.skyLight > 0.93) {
+    // (and on lava no puddle ever stands)
+    if (soak > 0.01 && g.skyLight > 0.93 && dry < 0.5 && mat != MAT_LAVA) {
         float open = smoothstep(0.935, 0.985, g.skyLight);
         if (matIsFoliage(mat)) {
             // dripping leaves: a little sheen, and a deeper green (deeper, not louder: under the sun that follows a shower a lawn with more colour in it turned to lime)
@@ -279,10 +285,11 @@ void surfaceWeather(inout GBufferData g, inout vec3 srgb, vec3 tint, vec3 wp, fl
             float puddle = smoothstep(level, level + 0.035, n) * up * open * smoothstep(0.02, 0.25, puddleFill);
             float shore = smoothstep(level - 0.07, level, n) * up * open * puddleFill;       // sodden rim
             // wet soil is darker and richer in colour: light gets trapped in the film of water
-            float porous = 1.0 - smoothstep(0.25, 0.60, g.smoothness);
+            // (not what glows: a lamp is as bright in the wet as in the dry)
+            float dull = 1.0 - saturate(g.emission), porous = (1.0 - smoothstep(0.25, 0.60, g.smoothness)) * dull;
             float l = luminance(srgb);
             srgb = mix(vec3(l), srgb, 1.0 + 0.16 * wet * porous);
-            srgb *= mix(1.0, turf ? 0.74 : 0.62, saturate(wet * 0.70 + shore * 0.35) * mix(0.3, 1.0, porous)) * mix(1.0, 0.66, puddle);
+            srgb *= mix(1.0, turf ? 0.74 : 0.62, saturate(wet * 0.70 + shore * 0.35) * mix(0.3 * dull, 1.0, porous)) * mix(1.0, 0.66, puddle * dull);
             srgb = max(srgb, vec3(0.0));
             // (wet earth, wet stone, wet grass: everything wears a film that holds a piece of the sky)
             g.smoothness = mix(g.smoothness, mix(max(g.smoothness, turf ? 0.54 : 0.68), 0.975, puddle), wet);
@@ -309,10 +316,11 @@ void surfaceWeather(inout GBufferData g, inout vec3 srgb, vec3 tint, vec3 wp, fl
 
 #if defined SNOW_COVER
     // Where it snows, snow stays: on the ground, on roofs and branches, a little on every leaf.
-    if (snowCover > 0.005 && g.skyLight > 0.93 && mat != MAT_SNOW && mat != MAT_WATER_PLANT && g.emission < 0.2) {
+    if (snowCover > 0.005 && g.skyLight > 0.93 && dry < 0.5 && mat != MAT_SNOW && mat != MAT_WATER_PLANT && mat != MAT_LAVA && g.emission < 0.2) {
         float open = smoothstep(0.935, 0.985, g.skyLight);
         // (from a mountain top the valleys stay green: there is a snow line not far below. Not in winter)
-        open *= mix(smoothstep(-46.0, -14.0, wp.y - cameraPosition.y), 1.0, winterSnow);
+        // (only for whoever stands high up, on a mountain: from a tower in a snowy plain the ground below turned green, and the snow line went up and down with him)
+        open *= mix(1.0, smoothstep(72.0, 92.0, wp.y), smoothstep(112.0, 150.0, cameraPosition.y) * (1.0 - winterSnow));
         open *= 1.0 - smoothstep(0.74, 0.90, g.blockLight);                  // lamps keep their surroundings bare
         vec3 an = abs(g.flatNormal);
         vec2 sc = an.y > 0.5 ? wp.xz : (an.x > an.z ? wp.zy : wp.xy);
@@ -336,7 +344,8 @@ void surfaceWeather(inout GBufferData g, inout vec3 srgb, vec3 tint, vec3 wp, fl
                 vec2 wave = snowDrift(wp.xz, dist) * cover;
                 g.normal = normalize(g.normal - vec3(wave.x, 0.0, wave.y));
             }
-            if (cover > 0.5) g.material = MAT_SNOW;
+            // (what lies on a roof of copper is snow. It kept the copper's way of mirroring, and lay there like dark, polished metal)
+            if (cover > 0.5) { g.material = MAT_SNOW; g.f0 = 0.02; }
         }
     }
 #endif

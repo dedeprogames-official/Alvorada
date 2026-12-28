@@ -7,79 +7,6 @@
 */
 
 // ------------------------------------------------------------------------------------------------
-// Birds. A few small flocks wander across the country on wide, slow curves. Each bird is two wings on a
-// hinge: some beats, then a glide. Far away they are a speck, and fade into the air like everything else.
-// ------------------------------------------------------------------------------------------------
-float segmentDistance(vec2 p, vec2 a, vec2 b, out float along) {
-    vec2 ab = b - a;
-    along = saturate(dot(p - a, ab) / max(dot(ab, ab), 1e-9));
-    return length(p - a - ab * along);
-}
-// Returns how much of the sky a bird hides in this direction, 0..1
-float renderBirds(vec3 rd, float pixelAngle) {
-    float day = smoothstep(0.02, 0.16, gSunDir.y) * (1.0 - smoothstep(0.02, 0.25, rainStrength));
-    if (day <= 0.0 || rd.y < 0.0) return 0.0;
-    const float RANGE = 460.0;                                  // the pattern of flocks repeats after this many blocks
-    float cover = 0.0;
-    for (int f = 0; f < 5; f++) {
-        float ff = float(f);
-        vec3 h = hash33(vec3(ff * 7.0 + 1.0, 3.0, float(worldDay % 64)));
-        float w = (0.045 + 0.030 * h.x) * (h.y < 0.5 ? -1.0 : 1.0);            // turning rate
-        float R = 60.0 + 90.0 * h.z;
-        float a = gTime * w + ff * 1.9;
-        vec2 hub = (h.yz + 0.17 * ff) * RANGE;
-        vec2 c = hub + R * vec2(cos(a), sin(a)) + 34.0 * vec2(sin(a * 3.1 + ff), cos(a * 2.3));
-        vec2 rel = mod(c - cameraPosition.xz + 0.5 * RANGE, RANGE) - 0.5 * RANGE;
-        float alt = 104.0 + 40.0 * h.x + 7.0 * sin(a * 2.7) - min(cameraPosition.y, 90.0);
-        vec3 flock = vec3(rel.x, alt, rel.y);
-        float D = length(flock);
-        if (D < 34.0 || D > 320.0 || dot(rd, flock) < D * cos(min(0.06 + 34.0 / D, 1.0))) continue;
-        vec3 dir = normalize(vec3(-sin(a), 0.05 * cos(a * 2.7), cos(a)) * sign(w));
-        vec3 side = normalize(cross(dir, vec3(0.0, 1.0, 0.0)));
-        int count = 5 + int(h.y * 5.0);
-        for (int i = 0; i < count; i++) {
-            float fi = float(i);
-            vec3 g = hash33(vec3(fi, ff, 9.0));
-            // a loose wedge behind the leader, everyone bobbing a little
-            float wing = floor((fi + 1.0) * 0.5);
-            vec3 pos = flock - dir * (wing * 5.0 + 3.2 * g.x) + side * (wing * 4.3 + 2.4 * g.y) * (i % 2 == 0 ? 1.0 : -1.0)
-                     + vec3(0.0, 2.4 * g.z + 0.7 * sin(gTime * (0.5 + g.x) + fi), 0.0);
-            float d = length(pos);
-            vec3 to = pos / d;
-            float size = 1.45 * (0.85 + 0.3 * g.z);                        // half a wing span, blocks
-            if (dot(rd, to) < cos(min(size * 1.3 / d + 2.0 * pixelAngle, 1.0))) continue;
-            // the plane facing the eye
-            vec3 ex = normalize(cross(vec3(0.0, 1.0, 0.0), to));
-            vec3 ey = cross(to, ex);
-            vec2 p = vec2(dot(rd, ex), dot(rd, ey)) / max(dot(rd, to), 1e-3) * d;
-            float beat = gTime * (5.2 + 1.4 * g.y) + g.x * 40.0;
-            float busy = smoothstep(-0.25, 0.35, sin(gTime * 0.55 + g.z * 17.0 + fi));        // beats, then glides
-            float flap = mix(0.16, 0.75 * sin(beat), busy);
-            float tipLag = mix(0.10, 0.55 * sin(beat - 0.9), busy);
-            float px = d * pixelAngle;
-            vec2 fore = vec2(dot(dir, ex), dot(dir, ey)) * size;
-            float along;
-            float m = segmentDistance(p, fore * 0.26, fore * -0.30, along) - size * mix(0.055, 0.085, 4.0 * along * (1.0 - along));
-            // (seen from below a wing is broad, seen from the side it is a line)
-            float broad = mix(0.030, 0.135, abs(to.y));
-            for (int s = -1; s <= 1; s += 2) {
-                vec3 arm = side * float(s) * cos(flap) + vec3(0.0, sin(flap), 0.0);
-                vec3 elbow3 = arm * 0.46 * size + dir * 0.09 * size;
-                vec3 tip3 = elbow3 + (side * float(s) * cos(tipLag) + vec3(0.0, sin(tipLag), 0.0)) * 0.56 * size - dir * 0.26 * size;
-                vec2 elbow = vec2(dot(elbow3, ex), dot(elbow3, ey)), tip = vec2(dot(tip3, ex), dot(tip3, ey));
-                float k;
-                m = min(m, segmentDistance(p, fore * 0.03, elbow, k) - size * broad * mix(1.10, 0.92, k));
-                m = min(m, segmentDistance(p, elbow, tip, k) - size * broad * mix(0.92, 0.07, k * k));
-            }
-            float soft = max(px, 0.012);
-            float b = smoothstep(soft * 0.75, -soft * 0.75, m);
-            cover = max(cover, b * (1.0 - smoothstep(170.0, 320.0, d)));
-        }
-    }
-    return cover * day * 0.86;
-}
-
-// ------------------------------------------------------------------------------------------------
 // Halos. Six-sided ice crystals bend light by at least 22 degrees, red a little less than blue: that draws
 // a ring with a sharp, reddish inner edge around the sun, or the moon. Crystals that float flat like
 // falling leaves put two bright, coloured "sun dogs" beside it, and from their undersides a low sun is
@@ -251,7 +178,7 @@ vec3 renderMeteors(vec3 rd, float pixelAngle) {
 // ------------------------------------------------------------------------------------------------
 // Rain seen from afar: grey shafts hanging from the heavy parts of the deck, leaning with the wind
 // ------------------------------------------------------------------------------------------------
-vec3 renderRainShafts(vec3 rd, vec3 color, float dither) {
+vec3 renderRainShafts(vec3 rd, vec3 color, float dither, float wall) {        // wall: blocks to the mountain that stands this way
     float amount = rainStrength * (1.0 - max(dryStorm, snowStorm));
     float hl = length(rd.xz);
     if (amount < 0.01 || rd.y < 0.0 || hl < 0.2) return color;
@@ -264,9 +191,9 @@ vec3 renderRainShafts(vec3 rd, vec3 color, float dither) {
         float D = 5600.0 * pow(0.66, float(i) + dither);            // (a few sheets at set distances would draw their tops as arcs)
         float y = cameraPosition.y + slope * D;
         float k = (y - 62.0) / (base - 62.0);
-        if (k > 1.0) continue;
+        if (k > 1.0 || D > wall * hl) continue;
         vec2 P = cameraPosition.xz + dir * D;
-        vec2 wxz = P * CLOUD_SCALE + CLOUD_WIND.xz * (gTime - (1.0 - k) * 14.0);
+        vec2 wxz = P * CLOUD_SCALE + CLOUD_WIND.xz * (gCloudTime - (1.0 - k) * 14.0);       // (the clock of the deck they hang from)
         vec2 wm = cloudWeatherMap(wxz);
         float n = noise2(wxz * (1.0 / 1300.0) + float(i) * 7.0) * 0.7 + noise2(wxz * (1.0 / 520.0) + 3.0) * 0.3;
         float heavy = smoothstep(0.52, 0.80, n + wm.x * 0.35 + 0.06 * thunderStrength);

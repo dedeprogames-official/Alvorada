@@ -42,6 +42,7 @@ return n;
 #define MAT_DEFAULT 0
 #define MAT_LAVA 2
 #define MAT_LEAVES 3
+#define MAT_VINE 7
 #define MAT_FIRE 20
 #define MAT_TORCH 21
 #define MAT_LANTERN 22
@@ -86,7 +87,7 @@ if (m == MAT_UNLIT) return 1.0;
 #ifdef GLOWING_ORES
 if (m == MAT_ORE) return smoothstep(0.24, 0.55, sat) * smoothstep(0.25, 0.75, mx) * 0.40;
 #endif
-if (lightLevel > 0.3 && m == MAT_DEFAULT)
+if (lightLevel > 0.3 && (m == MAT_DEFAULT || m == MAT_VINE))
 return lightLevel * smoothstep(0.5, 0.95, mx) * 0.8;
 return 0.0;
 }
@@ -192,7 +193,7 @@ g.skyLight = vLight.y;
 g.ao = ao;
 surfaceMaterial(g, col.rgb, molten, vLightLevel);
 if (ownLight) g.emission = 1.0;
-bool hasNormalMap = false;
+bool hasNormalMap = false, ownSpec = false;
 #ifdef CARVED_FACES
 if (vCarve.w > 0.5 && !hasNormalMap) {
 vec3 T = normalize(vTangent.xyz - g.flatNormal * dot(vTangent.xyz, g.flatNormal));

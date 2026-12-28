@@ -240,7 +240,7 @@ return vec2(gust * press, sin(a * 0.5 + late) * 0.6 + sin(b + 1.0) * 0.4);
 vec2 windWave(vec2 xz) { return windWaveAt(vec2(dot(xz, WIND_DIR), dot(xz, vec2(-WIND_DIR.y, WIND_DIR.x))), windGust(xz), frameTimeCounter - gWindBack); }
 vec3 wavingOffset(vec3 worldPos, int mat, bool top, float skyLight) {
 if (!matIsFoliage(mat)) return vec3(0.0);
-float t = gTime - gWindBack;
+float t = (gTime - gWindBack) * (mat == MAT_WATER_PLANT ? 0.6 : 1.0);
 float exposure = saturate(skyLight * 1.4 - 0.2);
 float storm = windStorm(), gust = windGust(worldPos.xz);
 vec2 wave = windWave(worldPos.xz);
@@ -262,7 +262,7 @@ if (mat == MAT_PLANT) amp = top ? 0.105 : 0.0;
 else if (mat == MAT_PLANT_LOWER) amp = top ? 0.060 : 0.0;
 else if (mat == MAT_PLANT_UPPER) amp = top ? 0.130 : 0.060;
 else if (mat == MAT_VINE) amp = 0.022;
-else if (mat == MAT_WATER_PLANT) { amp = 0.055; gust = 1.0; storm = 1.0; exposure = 1.0; t *= 0.6; wave = vec2(0.55 + 0.45 * f3, 0.0); }
+else if (mat == MAT_WATER_PLANT) { amp = 0.050; gust = 1.0; storm = 1.0; exposure = 1.0; wave = vec2(0.50 * sin(t * 1.15 + worldPos.y * 0.95 + worldPos.x * 0.31), 0.90 * sin(t * 0.83 + worldPos.y * 1.20 + worldPos.z * 0.27)); }
 else if (mat == MAT_LILY) { amp = 0.0; }
 else if (mat == MAT_STEM) amp = top ? 0.022 : 0.012;
 float tremble = 0.35 + 0.65 * min(gust, 1.2);

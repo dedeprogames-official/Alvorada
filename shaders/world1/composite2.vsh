@@ -157,11 +157,41 @@ const float centerDepthHalflife = 1.2;
 #ifndef SKYLIT_SHADE
 #define SKYLIT_SHADE 0.10
 #endif
+#ifndef SKYLIT_SUN
+#define SKYLIT_SUN vec3(1.06, 1.00, 0.94)
+#endif
 #ifndef SKYLIT_HUE
 #define SKYLIT_HUE vec3(0.22, 0.64, 1.10)
 #endif
 #ifndef AIR_SEA
 #define AIR_SEA 1.0
+#endif
+#ifndef LIT_AIR
+#define LIT_AIR 0.0032
+#endif
+#ifndef LIT_FILL
+#define LIT_FILL 1.0
+#endif
+#ifndef LIT_TAKES
+#define LIT_TAKES 0.70
+#endif
+#ifndef LIT_HIGH
+#define LIT_HIGH 10.0
+#endif
+#ifndef LIT_FROM
+#define LIT_FROM 30.0
+#endif
+#ifndef LIT_FULL
+#define LIT_FULL 105.0
+#endif
+#ifndef LIT_FAR
+#define LIT_FAR vec3(0.80, 0.98, 1.20)
+#endif
+#ifndef LIT_REACH
+#define LIT_REACH 75.0
+#endif
+#ifndef LIT_PEARL
+#define LIT_PEARL 0.62
 #endif
 out vec2 vUv;
 void main() {

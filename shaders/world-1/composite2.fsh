@@ -15,6 +15,11 @@ uniform vec3 cameraPosition;
 uniform ivec3 cameraPositionInt;
 uniform vec3 cameraPositionFract;
 vec3 eyePlace() { return vec3(((cameraPositionInt + 8192) & 16383) - 8192) + cameraPositionFract; }
+vec3 hourly(inout vec3 v, float cell) {
+vec3 k = round(v * 3600.0 / cell);
+v = k * cell / 3600.0;
+return mix(abs(k), vec3(4096.0), equal(k, vec3(0.0)));
+}
 uniform vec3 sunPosition;
 uniform vec3 moonPosition;
 uniform vec3 shadowLightPosition;
@@ -139,16 +144,20 @@ float worldFar() { return far; }
 #define sceneDepth0(p) gameDepth0(p)
 #define sceneDepth1(p) texelFetch(depthtex1, p, 0).r
 #endif
-float worldEdgeFade(vec3 p) {
+float worldEdgeFade(vec3 p, bool water) {
 float d = length(p.xz), r = d / worldFar();
 #ifdef FAR_TERRAIN
 return smoothstep(0.90, 0.99, r);
 #else
 float down = smoothstep(0.05, 0.30, -p.y / max(d, 1.0));
-float sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+float sea = 0.0;
+#ifndef NO_SKY_WORLD
+if (water) sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+#endif
 return smoothstep(mix(mix(1.03, 0.90, down), 0.62, sea), mix(1.08, 0.99, max(down, sea)), r);
 #endif
 }
+float worldEdgeFade(vec3 p) { return worldEdgeFade(p, false); }
 vec3 projectAndDivide(mat4 m, vec3 p) {
 vec4 h = m * vec4(p, 1.0);
 return h.xyz / h.w;
@@ -173,6 +182,9 @@ vec3 viewToPlayer(vec3 viewPos) { return (gbufferModelViewInverse * vec4(viewPos
 vec3 playerToView(vec3 playerPos) { return (gbufferModelView * vec4(playerPos, 1.0)).xyz; }
 vec3 viewDirToWorld(vec3 d) { return mat3(gbufferModelViewInverse) * d; }
 #define ROUNDS(n) ((n) + min(frameCounter, 0))
+#if !defined VOXY_PATCH && !defined PROGRAM_SHADOWCOMP7 && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS && defined COLORED_LIGHT
+uniform sampler2D lavaTex;
+#endif
 #ifndef VOXY_PATCH
 vec3 toShadowFrame(vec3 p) {
 return p;
@@ -435,7 +447,6 @@ low *= low * low;
 vec3 navy = mix(vec3(0.23, 0.46, 1.10), vec3(0.42, 0.62, 1.00), low) * (0.62 + 1.75 * low);
 return navy * (night * NIGHT_BLUE * 0.0150 / pow(max(stateFetch(STATE_EXPOSURE).r, 1.0), 0.80)) * (1.0 - rainStrength);
 }
-float edgeFadeNow(vec3 p) { return worldEdgeFade(p); }
 const int RIM_BINS = 128;
 vec2 rimFetch(int i) {
 i &= RIM_BINS - 1;
@@ -561,6 +572,15 @@ return normalize(L);
 #ifndef CLOUD_LEAK
 #define CLOUD_LEAK 0.10
 #endif
+float cloudShadowFloor(vec3 L) {
+float floorNow = mix(CLOUD_LEAK + 0.06, CLOUD_LEAK, smoothstep(0.06, 0.36, L.y));
+float f = mix(mix(0.40, floorNow, gDayFactor), 0.05, rainStrength);
+return saturate(1.0 - (1.0 - f) * CLOUD_SHADOW_STRENGTH);
+}
+float cloudBeam(float s) {
+float f = cloudShadowFloor(cloudShadowDir(gLightDir));
+return saturate((s - f) / (1.0 - f));
+}
 float cloudShadow(vec3 p, vec3 L) {
 #if defined CLOUDS && defined CLOUD_SHADOWS
 L = cloudShadowDir(L);
@@ -605,6 +625,7 @@ vec3 dimSky(vec3 rd) {
 return dimFogRadiance() * mix(1.0, 0.45, smoothstep(0.0, 0.6, rd.y)) + LAVA_LIGHT * 0.030 * (1.0 - smoothstep(-0.45, 0.10, rd.y));
 }
 vec3 hellSpecks(vec3 rd, float dist, float pixelAngle, vec3 v, float cell, float share, float size0, float trail, float wander, float reach, float seed) {
+vec3 hour = hourly(v, cell);
 vec3 base = eyePlace() - v * mod(gTime, 3600.0);
 vec3 pos = base / cell, c0 = floor(pos);
 vec3 inv = 1.0 / (abs(rd) + 1e-5);
@@ -616,9 +637,9 @@ vec3 vt = v - rd * dot(v, rd);
 float vt2 = max(dot(vt, vt), 1e-6);
 float best = 0.0;
 for (int i = 0; i < 26; i++) {
-vec3 h = hash33(c0 + seed);
+vec3 one = mod(c0, hour), h = hash33(one + seed);
 if (h.x < share) {
-vec3 h2 = hash33(c0 + seed + 61.0);
+vec3 h2 = hash33(one + seed + 61.0);
 float t = gTime * (0.7 + 1.1 * h.y) + h.z * 90.0;
 vec3 c = (c0 + 0.5) * cell + (h2 - 0.5) * cell * 0.55 + vec3(sin(t) + 0.5 * sin(t * 2.7 + 1.0), 0.5 * sin(t * 1.6 + 2.0), cos(t * 0.9) + 0.5 * sin(t * 2.2)) * wander;
 vec3 rel = c - base;
@@ -974,11 +995,26 @@ return lc * PI * NoL * D * Vis * F;
 #ifndef LEAF_GLOW
 #define LEAF_GLOW 0.70
 #endif
+#ifndef CROWN_SUN
+#define CROWN_SUN 0.28
+#endif
 #ifndef NEEDLE_GLOW
 #define NEEDLE_GLOW 0.48
 #endif
 #ifndef BLADE_GLOW
 #define BLADE_GLOW 0.60
+#endif
+#ifndef AMID_WALL
+#define AMID_WALL 3.2
+#endif
+#ifndef LAVA_HOLD
+#define LAVA_HOLD 0.40
+#endif
+#ifndef LAVA_PALE
+#define LAVA_PALE 0.30
+#endif
+#ifndef AMID_LAMP
+#define AMID_LAMP 0.36
 #endif
 #ifndef AIR_DAY_SCALE
 #define AIR_DAY_SCALE 2.0
@@ -1047,11 +1083,41 @@ return mix(vec3(1.0), SKY_FILTER * vec3(0.92, 0.99, 1.05), f * mix(1.0, 0.42, sm
 #ifndef SKYLIT_SHADE
 #define SKYLIT_SHADE 0.10
 #endif
+#ifndef SKYLIT_SUN
+#define SKYLIT_SUN vec3(1.06, 1.00, 0.94)
+#endif
 #ifndef SKYLIT_HUE
 #define SKYLIT_HUE vec3(0.22, 0.64, 1.10)
 #endif
 #ifndef AIR_SEA
 #define AIR_SEA 1.0
+#endif
+#ifndef LIT_AIR
+#define LIT_AIR 0.0032
+#endif
+#ifndef LIT_FILL
+#define LIT_FILL 1.0
+#endif
+#ifndef LIT_TAKES
+#define LIT_TAKES 0.70
+#endif
+#ifndef LIT_HIGH
+#define LIT_HIGH 10.0
+#endif
+#ifndef LIT_FROM
+#define LIT_FROM 30.0
+#endif
+#ifndef LIT_FULL
+#define LIT_FULL 105.0
+#endif
+#ifndef LIT_FAR
+#define LIT_FAR vec3(0.80, 0.98, 1.20)
+#endif
+#ifndef LIT_REACH
+#define LIT_REACH 75.0
+#endif
+#ifndef LIT_PEARL
+#define LIT_PEARL 0.62
 #endif
 const float FAR_SEA_LEVEL = 62.9;
 #ifndef MIST_SUN
@@ -1193,6 +1259,11 @@ const float HILLS_NEAR = 1500.0, HILLS_FAR = 12000.0;
 #ifndef HILLS_HEIGHT
 #define HILLS_HEIGHT 1.55
 #endif
+float hillSeen(float size, float pixel) { return saturate((size / max(pixel, 1e-3) - 2.0) * 0.5); }
+float hillCuts(vec2 q, float fine) {
+float a = 1.0 - abs(noise2(q * 0.0078 + 5.0) * 2.0 - 1.0), b = 1.0 - abs(noise2(q * 0.0185 + 9.0) * 2.0 - 1.0);
+return a * 28.0 + b * 12.0 * fine;
+}
 float hillHeight(vec2 q) {
 const mat2 R = mat2(0.8, 0.6, -0.6, 0.8);
 float place = noise2(q * 0.000170 + 3.7) * 0.62 + noise2(R * q * 0.00041 + 9.1) * 0.38;
@@ -1205,12 +1276,14 @@ return (mix(12.0 + 40.0 * b, mount, chain) + d * 15.0 + e * 6.0) * HILLS_HEIGHT;
 }
 const float HILLS_TOP = 634.0 * HILLS_HEIGHT;
 const float HILLS_STEEP = HILLS_TOP / (HILLS_NEAR * 2.1);
+float hillsThere() { return (1.0 - smoothstep(0.15, 0.60, stateFetch(STATE_VOID).r)) * (1.0 - smoothstep(0.55, 1.0, rainStrength)); }
+#ifndef HILLS_DISTANCE_ONLY
 vec4 farHills(vec3 rd, vec3 behind) {
 #if defined FAR_TERRAIN || defined NO_SKY_WORLD
 return vec4(0.0);
 #else
 float flat_ = length(rd.xz), px = 2.0 * gbufferProjectionInverse[1][1] / viewHeight;
-float there = (1.0 - smoothstep(0.15, 0.60, stateFetch(STATE_VOID).r)) * (1.0 - smoothstep(0.55, 1.0, rainStrength));
+float there = hillsThere();
 float s = rd.y / max(flat_, 1e-3);
 if (s > HILLS_STEEP || s < -0.16 || there <= 0.0 || isEyeInWater == 1) return vec4(0.0);
 vec2 u = rd.xz / flat_;
@@ -1238,24 +1311,61 @@ float h0 = at.x;
 if (h0 <= 5.0 && s < 0.0) return vec4(0.0);
 vec3 haze = farHaze(u, rd.y);
 vec3 n = normalize(vec3(h0 - at.y, e, h0 - at.z));
-float rocky = (1.0 - smoothstep(0.80, 0.93, n.y + 0.10 * (noise2(w * 0.013) - 0.5))), white = smoothstep(430.0, 560.0, h0 + 60.0 * (noise2(w * 0.0051) - 0.5) + 60.0 * (n.y - 0.85)) * (1.0 - inDesert);
-white = max(white, 0.8 * max(winterSnow, coldSky));
-vec3 skin = mix(mix(vec3(0.040, 0.056, 0.030), vec3(0.160, 0.115, 0.070), inDesert), vec3(0.120, 0.112, 0.104), rocky);
+float wide = hit * px;
+float cut = 0.0, fine = hillSeen(70.0, wide);
+if (hillSeen(130.0, wide) > 0.0) {
+float d_ = max(wide * 1.5, 9.0);
+vec3 er = vec3(hillCuts(w, fine), hillCuts(w + vec2(d_, 0.0), fine), hillCuts(w + vec2(0.0, d_), fine));
+n = normalize(n + vec3(er.x - er.y, 0.0, er.x - er.z) * (hillSeen(130.0, wide) * 0.9 / d_));
+cut = saturate((er.x - 14.0) / 18.0);
+}
+float patch_ = noise2(w * 0.0047 + 11.0), grain = noise2(w * 0.021 + 3.0);
+float line = 300.0 + 150.0 * (patch_ - 0.5) + 70.0 * (grain - 0.5) * hillSeen(48.0, wide);
+float wood = (1.0 - smoothstep(line - 50.0, line + 30.0, h0)) * smoothstep(0.66, 0.84, n.y + 0.16 * (patch_ - 0.5)) * (1.0 - inDesert);
+float rocky = 1.0 - smoothstep(0.72, 0.90, n.y + 0.14 * (grain - 0.5));
+float layer = noise2(vec2(h0 * 0.085 + patch_ * 2.5, 7.3)) - 0.5;
+vec3 pasture = mix(vec3(0.092, 0.082, 0.050), vec3(0.165, 0.118, 0.072), inDesert);
+vec3 stone = mix(vec3(0.125, 0.112, 0.100), vec3(0.170, 0.104, 0.062), inDesert) * (1.0 + (0.55 + 0.5 * inDesert) * layer * hillSeen(30.0, wide));
+vec3 trees = vec3(0.030, 0.047, 0.027) * (1.0 + 0.9 * (grain - 0.5) * hillSeen(48.0, wide) + 0.5 * (patch_ - 0.5));
+vec3 skin = mix(pasture * (0.85 + 0.30 * patch_), trees, wood);
+skin = mix(skin, stone, rocky * (1.0 - 0.55 * wood));
+float white = smoothstep(420.0, 545.0, h0 + 90.0 * (noise2(w * 0.0051) - 0.5) + 55.0 * (1.0 - cut) * hillSeen(70.0, wide)) * smoothstep(0.52, 0.80, n.y + 0.22 * cut * hillSeen(70.0, wide) - 0.10) * (1.0 - inDesert);
+white = max(white, 0.8 * max(winterSnow, coldSky) * smoothstep(0.55, 0.80, n.y));
 skin = mix(skin, vec3(0.70, 0.74, 0.80), white);
-float lit = mix(1.0, smoothstep(0.30, 0.62, noise2(w * 0.00062 + vec2(gTime * 0.0034, gTime * 0.0013))), 0.70);
-vec3 skyUp = shIrradiance(stateSkySH(), vec3(0.0, 1.0, 0.0));
-vec3 col = skin * (stateFetch(STATE_LIGHT) * 1.24 * max(dot(n, gLightDir), 0.0) * lit + skyUp * (0.55 + 0.45 * n.y));
+float sunlit = 1.0;
+#ifdef CLOUD_SHADOWS
+{
+float near_ = min(hit, 3800.0);
+sunlit = mix(cloudBeam(cloudShadow(vec3(u.x * near_, h0 - cameraPosition.y, u.y * near_), gLightDir)), 1.0, smoothstep(3000.0, 4200.0, hit));
+}
+#endif
+{
+float flat2 = max(length(gLightDir.xz), 1e-3), climb = gLightDir.y / flat2, st = 45.0;
+vec2 to = gLightDir.xz / flat2;
+for (int k = 0; k < 6 && climb < 1.2; k++) {
+float over = hillHeight(w + to * st) * rise - (h0 + climb * st + 6.0);
+sunlit *= 1.0 - smoothstep(-8.0, 26.0, over);
+if (sunlit < 0.02) break;
+st *= 1.75;
+}
+}
+vec3 E = stateFetch(STATE_LIGHT) * (1.24 * mix(1.9, 1.0, gDayFactor));
+vec3 skyLight_ = max(shIrradiance(stateSkySH(), n), vec3(0.0)) * (0.80 * gShadeTint) * (0.62 + 0.38 * n.y);
+vec3 ground = E * max(gLightDir.y, 0.0) * 0.045 * (0.5 - 0.5 * n.y);
+float turned = 1.0 - 0.34 * smoothstep(0.30, -0.35, dot(n, gSunDir)) * gDayFactor;
+vec3 col = skin * (E * max(dot(n, gLightDir), 0.0) * 0.86 * sunlit + (skyLight_ + ground) * turned);
 float lowSun = 1.0 - smoothstep(0.10, 0.50, abs(gSunDir.y));
 vec3 T = exp(-hit * vec3(0.78, 1.0, 1.30) * (1.0 + 6.0 * rainStrength) / mix(HILLS_CLEAR, HILLS_CLEAR * 0.62, lowSun));
 vec3 foot = s < 0.0 ? behind : haze;
 return vec4(mix(foot, col * T + haze * (1.0 - T), 1.0 - exp(-max(h0 - 5.0, 0.0) / 30.0)), there);
 #endif
 }
-vec3 withHills(vec3 color, vec3 rd) {
+#endif
+vec3 withHills(vec3 color, vec3 rd, vec3 undo) {
 #if defined FAR_HILLS && !defined FAR_TERRAIN && !defined NO_SKY_WORLD
 if (rd.y > HILLS_STEEP || rd.y < -0.16) return color;
 vec4 hills = farHills(rd, color);
-return mix(color, hills.rgb, hills.a);
+return mix(color, hills.rgb / max(undo, vec3(0.2)), hills.a);
 #else
 return color;
 #endif
@@ -1304,7 +1414,7 @@ if (kind == VOX_STANDS && voxelLevel(b) < 0.5) { ground = true; done = true; }
 else if (kind == VOX_SOLID) { vec3 c0 = sqr(voxelColor(b)); ground = c0.g > c0.r * 1.12 && c0.g > c0.b * 1.45; done = true; }
 else if (kind != 0u) done = true;
 }
-for (int k = 1; k <= 14 && ground; k += 1 + k / 5) if (voxelKind(texelFetch(voxelTex, v + ivec3(0, k, 0), 0).r) == VOX_SOLID) ground = false;
+for (int k = 1; k <= 14 && ground; k++) if (voxelKind(texelFetch(voxelTex, v + ivec3(0, k, 0), 0).r) == VOX_SOLID) ground = false;
 float shy = 1.0 - smoothstep(0.0004, 0.0030, luminance(textureLod(floodTexA, (vec3(v) + 0.5) / vec3(VOX_SIZE), 0.0).rgb));
 if (air && ground && shy > 0.0) {
 float core = exp(-sqr(d / size) * 1.6);
@@ -1368,9 +1478,10 @@ vec3 stepDir = vec3(rd.x < 0.0 ? -1.0 : 1.0, rd.y < 0.0 ? -1.0 : 1.0, rd.z < 0.0
 vec3 side = (stepDir * (cell - pos) + stepDir * 0.5 + 0.5) * inv;
 float far2 = min(dist, 30.0);
 for (int i = 0; i < STEPS; i++) {
-vec3 h = hash33(cell + 5.0);
+vec3 own = mod(cell, vec3(1000.0, 1560.0, 520.0));
+vec3 h = hash33(own + 5.0);
 if (h.x < many) {
-vec3 h2 = hash33(cell + 63.0);
+vec3 h2 = hash33(own + 63.0);
 float t = gTime * (0.8 + 0.5 * h.y) + h.z * 60.0;
 vec3 c = (cell + 0.5) * CELL + (h2 - 0.5) * 0.7 + vec3(sin(t) * 0.34, 0.10 * cos(2.0 * t), sin(t * 0.83 + 1.0) * 0.28);
 vec3 rel = c - origin;
@@ -1447,19 +1558,22 @@ if (isEyeInWater != 0 || dist < 0.6) return vec3(0.0);
 float cosT = dot(rd, gLightDir), low = 1.0 - smoothstep(0.22, 0.80, gLightDir.y);
 float many = mix(mix(0.03, 0.15, low) * smoothstep(0.02, 0.10, gSunDir.y), 0.30, indoors) * (1.0 - smoothstep(0.0, 0.25, rainStrength)) * (1.0 - coldSky);
 float ph = 0.16 + 0.30 * phaseHG(cosT, 0.55) * 4.0 * PI * 0.25 + 1.15 * pow(saturate(cosT * 0.5 + 0.5), 26.0);
-if (many < 0.01 || (indoors < 0.05 && cosT < -0.2)) return vec3(0.0);
+float seen = max(smoothstep(-0.35, -0.05, cosT), saturate(indoors * 20.0));
+ph *= seen;
+if (many < 0.01 || seen <= 0.0) return vec3(0.0);
 float shone = cloudShadow(vec3(0.0), gLightDir);
 if (shone * luminance(sunC) < 1e-4) return vec3(0.0);
 const float CELL = 1.15;
 vec3 wind = vec3(0.16, 0.03, 0.06);
+vec3 hour = hourly(wind, CELL);
 vec3 origin = eyePlace() - wind * mod(gTime, 3600.0), pos = origin / CELL, cell = floor(pos), sum = vec3(0.0);
 vec3 inv = 1.0 / (abs(rd) + 1e-5), stepDir = vec3(rd.x < 0.0 ? -1.0 : 1.0, rd.y < 0.0 ? -1.0 : 1.0, rd.z < 0.0 ? -1.0 : 1.0);
 vec3 side = (stepDir * (cell - pos) + stepDir * 0.5 + 0.5) * inv;
 float far2 = min(dist, 17.0);
 for (int i = 0; i < 30; i++) {
-vec3 h = hash33(cell + 41.0);
+vec3 own = mod(cell, hour), h = hash33(own + 41.0);
 if (h.x < many) {
-vec3 h2 = hash33(cell + 137.0);
+vec3 h2 = hash33(own + 137.0);
 float t = gTime * (0.30 + 0.45 * h.y) + h.z * 70.0, lively = mix(1.0 + 1.6 * step(0.86, h2.z), 0.5, indoors);
 vec3 c = (cell + 0.5) * CELL + (h2 - 0.5) * 0.66 + vec3(sin(t * lively) + 0.4 * sin(t * 2.7), 0.7 * sin(t * 0.8 * lively + 2.0), cos(t * 0.9) + 0.4 * sin(t * 2.1 * lively + 4.0)) * 0.13;
 vec3 rel = c - origin;
@@ -1499,24 +1613,28 @@ const float SMOKE_REACH = 260.0;
 layout(r32ui) uniform uimage2D carveDirImg;
 #endif
 #ifdef SMOKE_ON
-struct Fire { vec3 at; float top, wide, sky, many, roof, seed; bool open; };
+struct Fire { vec3 at; float top, wide, sky, many, roof, seed; bool open; vec4 low, high; };
 vec2 smokeWind() {
 float gust = 0.55 + 0.45 * sin(gTime * 0.23 + 1.7 * sin(gTime * 0.091));
 return vec2(0.88, 0.47) * mix(0.10, 0.34, gust) * (1.0 + 1.3 * rainStrength + 1.6 * thunderStrength);
 }
+float smokeOpen(Fire s) { return (1.0 - s.roof) * smoothstep(0.30, 0.80, s.sky); }
 float smokeRise(Fire s) { return 1.45 * (1.0 + 0.55 * log2(1.0 + s.wide)); }
 float smokeWide(Fire s, float h) {
 float r = s.wide * mix(1.0, 0.74, smoothstep(0.0, 2.2 * s.wide, h)) + 0.082 * h + 0.12 * (1.0 - exp(-h * 1.1));
-return r * (1.0 + 1.4 * s.roof * smoothstep(0.70, 1.0, h / s.top));
+return r * (1.0 + 2.6 * s.roof * smoothstep(0.66, 1.0, h / s.top));
 }
 vec3 smokeDrum(Fire s, vec2 wind) {
-vec2 lean = wind * (0.30 * s.top * sqrt(s.top) / (1.0 + 0.35 * s.wide));
+vec2 lean = wind * (0.30 * s.top * sqrt(s.top) / (1.0 + 0.35 * s.wide) * smokeOpen(s));
 return vec3(s.at.xz + lean * 0.5, 0.5 * length(lean) + 0.18 * s.top + smokeWide(s, s.top) * 1.5 + 0.25);
 }
-const int SMOKE_DRUM = 512;
+const int SMOKE_DRUM = 512, SMOKE_WALLS = 80;
 #endif
 #if defined SMOKE_ON && defined SMOKE_READER
 uniform usampler2D carveDirTex;
+#ifdef VOXEL_LIGHT
+bool smokeStopped(uint v) { return voxelKind(v) == VOX_SOLID || (voxelKind(v) == VOX_TINT && !voxelIsLeaf(v)); }
+#endif
 Fire smokeFire(int i) {
 float v[8];
 for (int k = 0; k < 8; k++) v[k] = uintBitsToFloat(texelFetch(carveDirTex, ivec2(i * 8 + k, SMOKE_LIST), 0).r);
@@ -1528,16 +1646,21 @@ f.sky = v[5];
 f.many = max(v[6], 1.0);
 f.open = v[7] > 1.5;
 f.roof = fract(v[7]) > 0.25 ? 1.0 : 0.0;
-f.seed = f.open ? 3.0 : fract(dot(vec3((ivec3(floor(f.at + cameraPositionFract + 0.01)) + cameraPositionInt) & 1023), vec3(0.137, 0.071, 0.293))) * 17.0;
+f.low = unpackUnorm4x8(texelFetch(carveDirTex, ivec2(SMOKE_WALLS + i * 2, SMOKE_LIST), 0).r) * 25.5;
+f.high = unpackUnorm4x8(texelFetch(carveDirTex, ivec2(SMOKE_WALLS + i * 2 + 1, SMOKE_LIST), 0).r) * 25.5;
+f.seed = f.open ? fract(dot(vec3(ivec3(floor((f.at + cameraPositionFract + vec3(cameraPositionInt & 2047)) / 16.0)) & 127), vec3(0.137, 0.071, 0.293))) * 17.0 : fract(dot(vec3((ivec3(floor(f.at + cameraPositionFract + 0.01)) + cameraPositionInt) & 1023), vec3(0.137, 0.071, 0.293))) * 17.0;
 return f;
 }
 vec2 smokeMiddle(Fire s, float h, vec2 wind) {
 float born = gTime - h / smokeRise(s), calm = 1.0 / (1.0 + 0.35 * s.wide);
-return wind * (0.30 * h * sqrt(h) * calm) + (noise2v(vec2(born * 0.37 * calm + s.seed, s.seed * 3.7)) - 0.5) * (0.10 + 0.21 * h) + (noise2v(vec2(born * 1.15 * calm + s.seed * 5.0, 9.0)) - 0.5) * (0.06 + 0.075 * h);
+return wind * (0.30 * h * sqrt(h) * calm * smokeOpen(s)) + (noise2v(vec2(born * 0.37 * calm + s.seed, s.seed * 3.7)) - 0.5) * (0.10 + 0.21 * h) + (noise2v(vec2(born * 1.15 * calm + s.seed * 5.0, 9.0)) - 0.5) * (0.06 + 0.075 * h);
 }
 float smokeAt(Fire s, vec3 p, vec2 wind, bool fine) {
 float h = p.y;
 if (h <= 0.0 || h >= s.top) return 0.0;
+vec4 wall = h < 0.5 * s.top ? s.low : s.high;
+float inside = saturate((min(min(wall.x - p.x, wall.y + p.x), min(wall.z - p.z, wall.w + p.z)) + 0.05) * 2.6);
+if (inside <= 0.0) return 0.0;
 float r = smokeWide(s, h);
 vec2 q = p.xz - smokeMiddle(s, h, wind);
 float e = length(q) / r;
@@ -1554,7 +1677,8 @@ if (r > 0.8 && body > -0.1) body += (textureLod(cloudBillowTex, u.zyx * (size * 
 float d = smoothstep(0.05, 0.75, body) * (0.75 + 0.9 * n.g + 0.5 * n.r);
 float thin = 6.2 * pow(0.13 / r, 1.12) * pow(1.0 + s.wide / 0.13, 0.55) * (s.open ? 1.0 / (1.0 + 0.12 * s.wide) : 1.0);
 thin *= mix(1.0, 0.42, s.roof);
-return max(d, 0.0) * thin * smoothstep(0.0, 0.85 + 0.5 * s.wide, h) * (1.0 - smoothstep(mix(0.42, 0.80, s.roof), 1.0, h / s.top));
+thin *= 1.0 + 0.9 * s.roof * smoothstep(0.66, 0.90, h / s.top) * inside;
+return max(d, 0.0) * thin * inside * smoothstep(0.0, 0.85 + 0.5 * s.wide, h) * (1.0 - smoothstep(mix(0.42, 0.94, s.roof), 1.0, h / s.top));
 }
 float smokeFlames(Fire s) { return 0.55 + 1.15 * pow(s.many, 0.36); }
 vec2 blazeAt(Fire s, vec3 p) {
@@ -1597,7 +1721,7 @@ float t0 = max((b - q) / max(a, 1e-6), 0.0), t1 = min((b + q) / max(a, 1e-6), di
 if (abs(rd.y) > 1e-4) { float y0 = s.at.y / rd.y, y1 = (s.at.y + s.top) / rd.y; t0 = max(t0, min(y0, y1)); t1 = min(t1, max(y0, y1)); }
 else if (s.at.y > 0.0 || s.at.y + s.top < 0.0) continue;
 if (t1 <= t0) continue;
-float fade = 1.0 - smoothstep(0.75, 1.0, length(s.at) / SMOKE_REACH), sky = skyVisibility(s.sky), blaze = s.open && s.many > 2.5 ? smokeFlames(s) * 1.6 : 0.0;
+float fade = 1.0 - smoothstep(0.75, 0.97, length(s.at) / min(SMOKE_REACH, shadowDistance)), sky = skyVisibility(s.sky), blaze = s.open && s.many > 2.5 ? smokeFlames(s) * 1.6 : 0.0;
 vec3 grain = s.open ? vec3(0.250, 0.235, 0.225) : vec3(0.80, 0.835, 0.88);
 #ifdef NO_SKY_WORLD
 float cs = 0.0;
@@ -1618,6 +1742,9 @@ float ds = max(min(r * 0.21, 0.55 + 0.04 * r), t * pixelAngle * 1.5);
 if (h < blaze) ds = min(ds, 0.10 + 0.12 * s.wide);
 if (first) { t += ds * dither; first = false; p = rd * t - s.at; if (t >= t1) break; }
 float d = smokeAt(s, p, wind, true) * fade;
+#ifdef VOXEL_LIGHT
+if (d > 0.0) { vec3 vc = voxelCoord(p + s.at); if (insideVoxels(vc) && smokeStopped(texelFetch(voxelTex, ivec3(vc), 0).r)) d = 0.0; }
+#endif
 vec3 glow = vec3(0.0);
 float burn = 0.0;
 if (p.y < blaze) {
@@ -1635,7 +1762,7 @@ vec3 L = sunE * shade * (0.78 * exp(-thick) + 0.34 * exp(-thick * 0.28));
 L += mix(skySide, skyUp, 0.55) * (AMBIENT_STRENGTH * 0.62 * sky * mix(0.55, 1.0, exp(-thick * 0.7)));
 float over = max(p.y - 0.6 * s.wide, 0.0) / (1.0 + 0.7 * s.wide);
 vec3 lamp = blockLightAt(saturate(1.0 - over * 0.085), p + s.at, vec3(0.0));
-vec3 below = lamp / (1.0 + maxOf(lamp) * eye * 0.125) * (flick * (s.open ? 0.55 : 0.34) * exp(-over * 0.42)) * vec3(1.10, 0.92, 0.74);
+vec3 below = lamp / (1.0 + maxOf(lamp) * eye * 0.125) * (flick * (s.open ? 0.55 : 0.34) * exp(-over * 0.42)) * (lamp.b > lamp.r ? vec3(1.0) : vec3(1.10, 0.92, 0.74));
 #ifdef VOXEL_LIGHT
 vec3 room = voxelLight(p + s.at) * 0.9;
 below = max(below, room / (1.0 + maxOf(room) * eye * 0.125));
@@ -1678,6 +1805,16 @@ if (minOf(min(uv, 1.0 - uv)) < 0.0) return false;
 ivec2 q = ivec2(uv * viewSize());
 return (int(texelFetch(colortex3, q, 0).a * 255.0) & 63) == MAT_LAVA && abs(linearDepth(sceneDepth1(q)) + v.z) < 2.0 + -v.z * (0.03 + 1.4 / max(-p.y, 1.0));
 }
+bool lavaThere(vec3 p) {
+vec3 v = playerToView(p);
+vec2 uv = viewToScreen(v).xy;
+if (v.z <= -1.0 && minOf(min(uv, 1.0 - uv)) >= 0.0) return lavaInSight(p);
+#if !defined VOXY_PATCH && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS && defined COLORED_LIGHT
+vec2 c = p.xz + cameraPositionFract.xz + 96.0;
+if (minOf(min(c, 192.0 - c)) > 2.0) { vec2 r = textureLod(lavaTex, c / 192.0, 0.0).rg; return r.y > 0.5 && r.x > LAVA_LEVEL + 24.0; }
+#endif
+return false;
+}
 void fireDrop(inout vec4 o, vec3 rd, float dist, float pixelAngle, vec3 p, vec3 v, float radius, float heat) {
 float along = dot(p, rd);
 if (along < 0.5 || along > dist + 0.3) return;
@@ -1710,7 +1847,7 @@ if (age < 0.0 || age > 5.0) continue;
 vec3 site = vec3(b.x - base.x, LAVA_LEVEL - cameraPosition.y, b.y - base.y);
 float s = dot(site.xz, rd.xz) / (flatR * flatR);
 if (s < 1.0 || length(rd.xz * s - site.xz) > 12.0 || rd.y * s < site.y - 4.0 || rd.y * s > site.y + 26.0) continue;
-if (!lavaInSight(site)) continue;
+if (!lavaThere(site)) continue;
 float power = mix(0.70, 1.20, b.w);
 for (int n = 0; n < 52; n++) {
 vec3 q = hash33(vec3(float(n) + 0.5, b.w * 91.0, 17.0));
@@ -1730,15 +1867,16 @@ for (int j = 0; j < 2; j++) {
 float clock = gTime + float(j) * 3.1, k = floor(clock / PERIOD), t = clock - k * PERIOD;
 vec3 r = hash33(vec3(k, float(j), 71.0)), r2 = hash33(vec3(k, float(j), 93.0));
 if (r.x > 0.60 || t > 3.6) continue;
-float az = TAU * r.y, D = mix(38.0, 150.0, r.z);
 vec3 v = vec3((r2.x - 0.5) * 13.0, -3.0, (r2.y - 0.5) * 13.0);
-vec3 p0 = vec3(cos(az) * D, 104.0 - cameraPosition.y, sin(az) * D);
+vec2 square = floor(cameraPosition.xz / 160.0), spot = (square + hash33(vec3(square + vec2(k, float(j) * 37.0), 5.0)).xy) * 160.0;
+vec3 p0 = vec3(spot.x - cameraPosition.x, 104.0 - cameraPosition.y, spot.y - cameraPosition.z);
+if (dot(p0.xz, p0.xz) < 400.0) continue;
 for (int n = 0; n < 14; n++) {
 float tt = t - float(n) * 0.038;
 if (tt <= 0.0) break;
 vec3 p = p0 + v * tt - vec3(0.0, 5.5 * tt * tt, 0.0);
 if (p.y + cameraPosition.y < LAVA_LEVEL) continue;
-float f = 1.0 - float(n) / 14.0;
+float f = (1.0 - float(n) / 14.0) * smoothstep(0.0, 0.35, t);
 vec3 jitter = (hash33(vec3(float(n) + 0.5, k, 3.0)) - 0.5) * 0.9 * (1.0 - f);
 fireDrop(o, rd, dist, pixelAngle, p + jitter, v - vec3(0.0, 11.0 * tt, 0.0), n == 0 ? 0.34 * mix(0.7, 1.2, r2.z) : mix(0.03, 0.14, f * f), n == 0 ? 0.95 : 0.85 * f);
 }
@@ -1753,7 +1891,8 @@ renderDebris(o, rd, dist, pixelAngle);
 color = color * (1.0 - o.a) + o.rgb * (3.4 / max(stateFetch(STATE_EXPOSURE).r, 0.25));
 share = o.a;
 #endif
-if (gStrike > 0.01 && dist > length(gStrikePos.xz)) {
+float toBolt = length(gStrikePos.xz), along = max(dot(rd.xz, gStrikePos.xz) / max(toBolt, 1.0), 0.08);
+if (gStrike > 0.01 && dist > toBolt / along) {
 vec3 c = boltShape(rd, pixelAngle, 106.0, mix(34.0, 72.0, fract(gStrikeSeed.x * 11.0)), 1.0) * mix(HELL_STRIKE, vec3(1.0, 0.62, 0.30), 0.45) * gStrike * 5.0;
 share = max(share, saturate(luminance(c) / max(luminance(color + c), 1e-7)));
 color += c;
@@ -1781,22 +1920,22 @@ float dist = sky ? 60000.0 : (depth < 0.56 ? 0.0 : length(viewPos));
 vec3 rd = viewDirToWorld(normalize(viewPos));
 if (!sky && depth >= 0.56 && isEyeInWater == 0) {
 vec3 p = viewToPlayer(viewPos);
-float fade = edgeFadeNow(p);
+float fade = worldEdgeFade(p, depth < sceneDepth1(px) - 1e-7);
 if (fade > 0.0) {
 #ifdef NO_SKY_WORLD
 vec3 skyCol = dimSky(rd);
 #else
 vec3 skyCol = rd.y >= 0.0 ? atmSky(rd, gSunDir) + nightAir(rd) : farWorld(rd);
 vec4 c = sampleCloudsFull(vUv);
-skyCol = rd.y > 0.0 ? skyCol * c.a + c.rgb : skyCol;
-skyCol = withHills(skyCol, rd) * skyFilter(rd);
+skyCol = skyCol * c.a + c.rgb;
+skyCol = withHills(skyCol, rd, skyFilter(rd)) * skyFilter(rd);
 #endif
 color = mix(color, skyCol, fade);
 unlit = mix(unlit, 1.0, fade);
 }
 }
 #ifndef NO_SKY_WORLD
-if (sky && isEyeInWater == 0) color *= skyFilter(rd);
+if (sceneDepth1(px) >= SKY_DEPTH && isEyeInWater == 0) color *= skyFilter(rd);
 #endif
 float angle1 = 2.0 * gbufferProjectionInverse[1][1] / viewHeight;
 #ifdef VOLUMETRIC_FOG
@@ -1847,11 +1986,13 @@ float lit = cloudShadow(rd * BOW_FAR * 0.8, gSunDir);
 color = throughRainbow(color, rd, sky ? 1e5 : dist, stateFetch(STATE_LIGHT) * mix(0.35, 1.0, smoothstep(0.1, 0.8, lit)));
 }
 #endif
+float clear = 1.0;
 #ifdef SMOKE_ON
 if (isEyeInWater == 0 && depth >= 0.56) {
 vec4 sm = renderSmoke(rd, sky ? 1e5 : dist, blueNoise(gl_FragCoord.xy).g, angle1);
 float was = luminance(color) * sm.a, more = luminance(sm.rgb);
 color = color * sm.a + sm.rgb;
+clear = sm.a;
 unlit = mix(unlit, 0.35, more / max(was + more, 1e-7) * (1.0 - gDayFactor));
 }
 #endif
@@ -1861,16 +2002,16 @@ float pixelAngle = angle1;
 {
 LightEnv env = getLightEnv();
 vec4 fl = renderFallingLeaves(rd, dist, pixelAngle, env.lightColor * SUN_STRENGTH, shIrradiance(env.ambient, vec3(0.0, 1.0, 0.0)) * AMBIENT_STRENGTH * 0.7);
-color = color * (1.0 - fl.a) + fl.rgb;
+color = color * (1.0 - fl.a * clear) + fl.rgb * clear;
 }
 #endif
 #if defined MOTES && !defined NO_SKY_WORLD
-color += renderMotes(rd, dist, pixelAngle, getLightEnv().lightColor * SUN_STRENGTH, eyeIndoors());
+color += renderMotes(rd, dist, pixelAngle, getLightEnv().lightColor * SUN_STRENGTH, eyeIndoors()) * clear;
 #endif
 vec4 ha = renderHellAir(rd, dist, pixelAngle);
 color = color * (1.0 - ha.a) + ha.rgb;
 vec3 ff = renderFireflies(rd, dist, pixelAngle);
-color += ff * 7.0 / max(stateFetch(STATE_EXPOSURE).r, 0.25);
+color += ff * (7.0 * clear / max(stateFetch(STATE_EXPOSURE).r, 0.25));
 }
 if (blindness > 0.0 || darknessFactor > 0.0) {
 float back = sceneDepth1(px);

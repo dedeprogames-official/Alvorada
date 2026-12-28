@@ -15,13 +15,16 @@ vec4 fogShadow(vec3 p, out float waterDepth) {
     vec3 sp = shadowDistort(clip) * 0.5 + 0.5;
     float v1 = texture(shadowtex1HW, sp);
     vec3 light = vec3(v1);
+    if (v1 <= 0.01) return vec4(light, v1);                 // (in the shade it does not matter what the light came through)
     float v0 = texture(shadowtex0HW, sp);
     if (v0 < v1 - 0.01) {
         if (textureLod(shadowcolor1, sp.xy, 0.0).r > 0.5) {
             float z0 = textureLod(shadowtex0, sp.xy, 0.0).r;
             waterDepth = max(sp.z - z0, 0.0) / (0.5 * SHADOW_Z_SCALE * abs(shadowProjection[2][2]));
         } else {
+#ifdef COLORED_SHADOWS
             light = v1 * mix(textureLod(shadowcolor0, sp.xy, 0.0).rgb, vec3(1.0), v0);
+#endif
         }
     }
     return vec4(light, v1);
@@ -36,8 +39,13 @@ vec3 sunInWater(vec3 p, vec3 L, vec3 sunlight, float clear, out float wd) {
     vec4 sh = fogShadow(p, wd);
     vec3 sun = sunlight * sh.rgb * cloudShadow(p, L) * 0.97;
     if (wd > 0.0) {
-        vec2 top = waterCoord(p + L * wd);
-        sun *= waterTransmittance(wd * 0.80 * clear) * mix(1.0, waterCaustics(top, gTime, wd), 0.6);
+        // (at the surface the light bends down, as for the floor in lighting.glsl: a low sun lays less of itself on a metre of water, but its way down is much shorter than the straight line
+        // that the shadow map measures. Into a tank it falls through the side as well)
+        float ly = max(L.y, 0.02), down = wd * ly, cosW = sqrt(1.0 - (1.0 - ly * ly) / (WATER_IOR * WATER_IOR));
+        bool tank = clear < 0.999;
+        float path = tank ? wd : down / cosW;
+        vec2 top = waterCoord(p + (tank ? L : normalize(vec3(L.x / WATER_IOR, cosW, L.z / WATER_IOR))) * path);
+        sun *= waterTransmittance(path * 0.80 * clear) * mix(1.0, waterCaustics(top, gTime, tank ? wd : down), 0.6) * (tank ? 1.0 : ly / cosW);
         float sw = noise2(top * 0.27 + vec2(gTime * 0.11, -gTime * 0.07)) * 0.60
                  + noise2(top * 0.71 - vec2(gTime * 0.16, gTime * 0.10)) * 0.40;
         float shaft = smoothstep(0.40, 0.74, sw);

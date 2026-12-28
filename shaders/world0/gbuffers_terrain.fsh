@@ -162,7 +162,7 @@ if (m == MAT_UNLIT) return 1.0;
 #ifdef GLOWING_ORES
 if (m == MAT_ORE) return smoothstep(0.24, 0.55, sat) * smoothstep(0.25, 0.75, mx) * 0.40;
 #endif
-if (lightLevel > 0.3 && m == MAT_DEFAULT)
+if (lightLevel > 0.3 && (m == MAT_DEFAULT || m == MAT_VINE))
 return lightLevel * smoothstep(0.5, 0.95, mx) * 0.8;
 return 0.0;
 }
@@ -281,6 +281,17 @@ uint voxelKind(uint v) { return v >> 28; }
 layout(r16ui) uniform writeonly uimage3D shapeImg;
 #endif
 #define SURFACE_SHORE
+#if defined WORLD_OVERWORLD && defined COLORED_LIGHT && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS && !defined VOXY_PATCH
+uniform sampler2D lavaTex;
+float rainRoof(vec3 p) {
+if (max(abs(p.x), abs(p.z)) > 92.0) return 0.0;
+ivec2 w = cameraPositionInt.xz + ivec2(floor(p.xz + cameraPositionFract.xz));
+vec2 r = texelFetch(lavaTex, (w + 30720000) % 192, 0).ba;
+return r.y > 0.5 && r.x > p.y + cameraPosition.y + 1.5 ? 1.0 - smoothstep(78.0, 92.0, max(abs(p.x), abs(p.z))) : 0.0;
+}
+#else
+float rainRoof(vec3 p) { return 0.0; }
+#endif
 vec2 flameAt(float x, float y, float t, bool lone, float seed, float grow) {
 float up = y * (0.75 + 0.45 * y);
 float sway = (noise2(vec2(x * 1.10 + seed, up * 0.9 - t * 0.75)) - 0.5) * 0.85 * y + (noise2(vec2(x * 3.4 + seed + 7.0, up * 2.0 - t * 1.9)) - 0.5) * 0.24 * sqrt(max(y, 0.0));
@@ -440,7 +451,7 @@ float early = noise2(wp.xz * 0.060 + 77.0) - 0.5;
 float y = yearNow + early * 0.5;
 float spring = max(1.0 - abs(y - 0.5) * 1.25, 0.0) + max(1.0 - abs(y - 4.5) * 1.25, 0.0);
 float autumn = smoothstep(2.0, 2.45, y) * (1.0 - smoothstep(3.0, 3.4, y));
-float winter = max(smoothstep(3.0, 3.4, y), 1.0 - smoothstep(-0.1, 0.25, y));
+float round_ = y < 2.0 ? y + 4.0 : y, winter = smoothstep(3.0, 3.4, round_) * (1.0 - smoothstep(4.0, 4.25, round_));
 float l = luminance(lin);
 vec3 springC = vec3(0.86, 1.08, 0.30), autumnC, winterC;
 if (leaves) {
@@ -606,8 +617,10 @@ return sum;
 void surfaceWeather(inout GBufferData g, inout vec3 srgb, vec3 tint, vec3 wp, float reliefDeep, bool ownRelief) {
 int mat = g.material;
 float dist = length(wp - cameraPosition);
+float dry = 0.0;
+if (max(soak, snowCover) > 0.005 && g.skyLight > 0.93) dry = rainRoof(wp - cameraPosition + g.flatNormal * 0.3);
 #if defined RAIN_PUDDLES
-if (soak > 0.01 && g.skyLight > 0.93) {
+if (soak > 0.01 && g.skyLight > 0.93 && dry < 0.5 && mat != MAT_LAVA) {
 float open = smoothstep(0.935, 0.985, g.skyLight);
 if (matIsFoliage(mat)) {
 float damp = soak * open;
@@ -622,10 +635,10 @@ float level = mix(0.80, turf ? 0.575 : 0.50, puddleFill);
 n += saturate(reliefDeep * 3.2) * 0.17 - 0.035 * smoothstep(0.0, 0.06, reliefDeep);
 float puddle = smoothstep(level, level + 0.035, n) * up * open * smoothstep(0.02, 0.25, puddleFill);
 float shore = smoothstep(level - 0.07, level, n) * up * open * puddleFill;
-float porous = 1.0 - smoothstep(0.25, 0.60, g.smoothness);
+float dull = 1.0 - saturate(g.emission), porous = (1.0 - smoothstep(0.25, 0.60, g.smoothness)) * dull;
 float l = luminance(srgb);
 srgb = mix(vec3(l), srgb, 1.0 + 0.16 * wet * porous);
-srgb *= mix(1.0, turf ? 0.74 : 0.62, saturate(wet * 0.70 + shore * 0.35) * mix(0.3, 1.0, porous)) * mix(1.0, 0.66, puddle);
+srgb *= mix(1.0, turf ? 0.74 : 0.62, saturate(wet * 0.70 + shore * 0.35) * mix(0.3 * dull, 1.0, porous)) * mix(1.0, 0.66, puddle * dull);
 srgb = max(srgb, vec3(0.0));
 g.smoothness = mix(g.smoothness, mix(max(g.smoothness, turf ? 0.54 : 0.68), 0.975, puddle), wet);
 g.f0 = max(g.f0, mix(0.045 * wet, 0.075, puddle));
@@ -644,9 +657,9 @@ g.smoothness = mix(g.smoothness, 0.30, crown);
 }
 #endif
 #if defined SNOW_COVER
-if (snowCover > 0.005 && g.skyLight > 0.93 && mat != MAT_SNOW && mat != MAT_WATER_PLANT && g.emission < 0.2) {
+if (snowCover > 0.005 && g.skyLight > 0.93 && dry < 0.5 && mat != MAT_SNOW && mat != MAT_WATER_PLANT && mat != MAT_LAVA && g.emission < 0.2) {
 float open = smoothstep(0.935, 0.985, g.skyLight);
-open *= mix(smoothstep(-46.0, -14.0, wp.y - cameraPosition.y), 1.0, winterSnow);
+open *= mix(1.0, smoothstep(72.0, 92.0, wp.y), smoothstep(112.0, 150.0, cameraPosition.y) * (1.0 - winterSnow));
 open *= 1.0 - smoothstep(0.74, 0.90, g.blockLight);
 vec3 an = abs(g.flatNormal);
 vec2 sc = an.y > 0.5 ? wp.xz : (an.x > an.z ? wp.zy : wp.xy);
@@ -669,7 +682,7 @@ if (an.y > 0.5 && !matIsFoliage(mat)) {
 vec2 wave = snowDrift(wp.xz, dist) * cover;
 g.normal = normalize(g.normal - vec3(wave.x, 0.0, wave.y));
 }
-if (cover > 0.5) g.material = MAT_SNOW;
+if (cover > 0.5) { g.material = MAT_SNOW; g.f0 = 0.02; }
 }
 }
 #endif
@@ -1195,10 +1208,11 @@ ivec2 t = clamp(ivec2(floor(p)), lo, hi);
 vec2 f = p - vec2(t);
 float h0 = reliefHeight(t, 0.5);
 float hole = h0 - 0.22;
-float hl = reliefHeight(ivec2(t.x > lo.x ? t.x - 1 : hi.x, t.y), hole);
-float hr = reliefHeight(ivec2(t.x < hi.x ? t.x + 1 : lo.x, t.y), hole);
-float hu = reliefHeight(ivec2(t.x, t.y > lo.y ? t.y - 1 : hi.y), hole);
-float hd = reliefHeight(ivec2(t.x, t.y < hi.y ? t.y + 1 : lo.y), hole);
+ivec2 far_ = ivec2(hi.x - lo.x >= 15 ? hi.x : t.x, hi.y - lo.y >= 15 ? hi.y : t.y), near_ = ivec2(hi.x - lo.x >= 15 ? lo.x : t.x, hi.y - lo.y >= 15 ? lo.y : t.y);
+float hl = reliefHeight(ivec2(t.x > lo.x ? t.x - 1 : far_.x, t.y), hole);
+float hr = reliefHeight(ivec2(t.x < hi.x ? t.x + 1 : near_.x, t.y), hole);
+float hu = reliefHeight(ivec2(t.x, t.y > lo.y ? t.y - 1 : far_.y), hole);
+float hd = reliefHeight(ivec2(t.x, t.y < hi.y ? t.y + 1 : near_.y), hole);
 const float B = 0.46;
 vec2 a = smoothstep(vec2(B), vec2(0.0), f);
 vec2 b = smoothstep(vec2(1.0 - B), vec2(1.0), f);
@@ -1294,6 +1308,7 @@ vec3 packN = vec3(0.0, 0.0, 1.0);
 vec2 sheet = vec2(textureSize(normals, 0)), whole = max(vSprite.zw - vSprite.xy, vec2(1e-7)), packQ = (vUv - vSprite.xy) / whole;
 float packFine = maxOf(max(abs(gradX), abs(gradY)) * sheet);
 bool photo = packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
+if (vMaterial == MAT_LAVA) photo = deepHere = false;
 Worn worn;
 worn.corner = worn.size = ivec2(1);
 worn.entry = 0u;
@@ -1414,11 +1429,12 @@ g.shade = int(clamp(0.38 * off * 3.0 + blueNoise(gl_FragCoord.xy).a, 0.0, 3.0));
 }
 if (molten >= 0.0) g.normal = lavaN;
 surfaceMaterial(g, col.rgb, molten, vLightLevel);
+if (vMaterial == MAT_METAL && vNormal.y > 0.9 && maxOf(vColor.rgb) - minOf(vColor.rgb) > 0.12 * maxOf(vColor.rgb)) { g.material = MAT_DEFAULT; g.f0 = 0.03; g.smoothness = 0.95; col.rgb *= 0.42; }
 if (ownLight) g.emission = 1.0;
 if (burning >= 0.0) { g.emission = burning; g.ao = 1.0; g.blockLight = 0.0; g.skyLight = 0.0; }
-bool hasNormalMap = false;
+bool hasNormalMap = false, ownSpec = false;
 #if defined LABPBR && !defined GB_BASIC && !defined GB_UNLIT
-if (!ownLight && burning < 0.0) {
+if (!ownLight && burning < 0.0 && vMaterial != MAT_LAVA) {
 #ifdef USE_PARALLAX
 vec4 nt = photo ? packEven(normals, worn, packQ) : textureGrad(normals, uvP, gradX, gradY);
 vec4 st = photo ? packEven(specular, worn, packQ) : textureGrad(specular, uvP, gradX, gradY);
@@ -1436,7 +1452,8 @@ vec3 B = normalize(cross(T, g.flatNormal) * (vTangent.w < 0.0 ? 1.0 : -1.0));
 #ifdef USE_PARALLAX
 n = normalize(mix(n, packN, 0.75 * packFlank));
 #endif
-g.normal = normalize(T * n.x + B * n.y + g.flatNormal * n.z);
+vec3 lie = g.flatNormal;
+g.normal = normalize(T * n.x + B * n.y + lie * n.z);
 g.ao *= nt.z > 0.0 ? nt.z : 1.0;
 hasNormalMap = true;
 if (nt.a > 0.004) reliefDeep = max(reliefDeep, 1.0 - nt.a);
@@ -1444,6 +1461,7 @@ if (nt.a > 0.004) reliefDeep = max(reliefDeep, 1.0 - nt.a);
 if (st.r + st.g + st.b > 0.004 || (st.a > 0.004 && st.a < 0.998)) {
 g.smoothness = st.r;
 g.f0 = st.g;
+ownSpec = true;
 #ifdef USE_PARALLAX
 g.emission = max(g.emission, mapShine(st.a, uvP));
 #else
@@ -1467,7 +1485,11 @@ float depthOfRelief = matRelief(g.material) * RELIEF_STRENGTH;
 if (vCarve.w > 0.5 && g.material != MAT_LEAVES) depthOfRelief = 0.0;
 #endif
 if (!hasNormalMap && depthOfRelief > 0.0) {
+#ifdef USE_PARALLAX
+vec3 r = textureRelief(uvP) * depthOfRelief;
+#else
 vec3 r = textureRelief(vUv) * depthOfRelief;
+#endif
 vec3 T = normalize(vTangent.xyz);
 vec3 B = normalize(cross(g.flatNormal, T)) * (vTangent.w < 0.0 ? -1.0 : 1.0);
 vec3 n0 = g.flatNormal;

@@ -505,11 +505,14 @@ const int STATE_SKY_SH   = 12;  // 4 texels: SH1 of the sky and the clouds alone
 const int STATE_LENS     = 16;  // r: seconds since the eye came out of the water, g: since it went in, b: how wet it was by then (+2 while it is under water). See lens.glsl
 const int STATE_VOID     = 11;  // r: how much of what lies below the horizon is empty: islands in the sky, a world that is still loading (0..1)
 const int STATE_GLARE    = 10;  // r: how much of the sun's disc the eye has in front of it right now (see the glare in final.glsl); g: the hour (sunAngle) of the last frame, b: 1
-const int STATE_EXPOSURE = 7;   // r: smoothed exposure multiplier, g: light level it was derived from
+const int STATE_EXPOSURE = 7;   // r: smoothed exposure multiplier, g: light level it was derived from, b: age, a: 1 + half of amidLamps()
 
 vec3 stateFetch(int i) {
     return texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(i, 0), 0).rgb;
 }
+// How far the eye has got used to the lamps before it (0..1, program/prepare.glsl): it does where they fill the picture, a lake of lava, a lane full of signs. A light seen from the dark dazzles
+// and fills the air with its halo; whoever is used to it sees lamps with a colour and walls with a grain
+float amidLamps() { return saturate(texelFetch(colortex4, ivec2(REGION_STATE.xy) + ivec2(STATE_EXPOSURE, 0), 0).a * 2.0 - 2.0); }
 
 // A night sky is not black. The air glows by itself, and holds the last of the moon and the lamps of the land: a deep blue, paler towards the rim. The eye that has
 // narrowed for a lit street still sees it, so it follows the exposure most of the way

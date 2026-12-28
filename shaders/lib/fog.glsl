@@ -164,16 +164,15 @@ float fogMistAmount() {
 #define VALLEY_AIR 1.0
 #endif
 const float VALLEY_H = 11.0;                                           // how fast it thins out above the floor (blocks)
-#if defined WORLD_OVERWORLD && defined COLORED_LIGHT && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS && !defined VOXY_PATCH
-uniform sampler2D lavaTex;                                             // (texel 0: see program/shadowcomp_lava.glsl)
-#endif
+// (rainRoof, and lavaTex with its texel 0: see program/shadowcomp_lava.glsl)
+#include "/lib/rainroof.glsl"
 // height of the lower part of the land around here (y in the world)
 float valleyFloor() {
 #if defined WORLD_OVERWORLD && defined COLORED_LIGHT && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS && !defined VOXY_PATCH
     vec2 v = texelFetch(lavaTex, ivec2(0), 0).rg;
-    if (v.g > 0.5) return v.r;
+    if (v.g > 0.5) return min(v.r, cameraPosition.y - 2.0);                // (whoever has fallen below the valley, off an island in the sky, does not drag its mist along over his head)
 #endif
-    return clamp(cameraPosition.y - 14.0, 63.0, 84.0);                     // (nobody has looked: somewhere above the sea, but it does not climb along with whoever flies)
+    return min(clamp(cameraPosition.y - 14.0, 63.0, 84.0), cameraPosition.y - 2.0);                     // (nobody has looked: somewhere above the sea, but it does not climb along with whoever flies)
 }
 // how much of it there is, by the hour (per block, on the floor)
 float valleyAir(Haze hz) {
@@ -250,16 +249,24 @@ vec3 skyFilter(vec3 rd) {
 #ifndef SKYLIT_SHADE
 #define SKYLIT_SHADE 0.10
 #endif
+#ifndef SKYLIT_SUN
+#define SKYLIT_SUN vec3(1.06, 1.00, 0.94)
+#endif
 #ifndef SKYLIT_HUE
 #define SKYLIT_HUE vec3(0.22, 0.64, 1.10)
 #endif
+// Against a low sun there is light enough in the air (haze, bodyAir, the shafts), and dark shapes to see it by. With this air on top of it a lake in the evening was milk and the pines before it were brown:
+// it is for whoever has the sun at his side or behind him. 1: straight into a low sun
+float litAgainst(float cosSun) { return smoothstep(-0.30, 0.45, cosSun) * (1.0 - smoothstep(0.34, 0.62, gSunDir.y)); }
 // t: blocks to what is seen, amb: the light of the sky, cosSun: 1 towards the sun. (It is measured against what the eye is set to: under dark trees the pupil opens, and with a fixed amount
 // of light in the air the wood stood in milk. Towards the sun there is gold in the air, and next to no blue)
-vec3 skylitAir(float t, vec3 amb, float cosSun) {
+vec3 skylitAir(float t, vec3 amb, float cosSun, float sunny) {
     float day = smoothstep(-0.10, 0.08, gSunDir.y), high = smoothstep(0.35, 0.85, gSunDir.y);
     t = t * t / (t + 18.0);                                                                 // (what stands right here is black where it is black)
     vec3 own = amb / max(luminance(amb), 1e-6);                                             // (at dusk it has the colours of the sky that is really there)
     vec3 hue = mix(own, SKYLIT_HUE / luminance(SKYLIT_HUE), smoothstep(0.0, 0.16, gSunDir.y));
+    // (sunny: how much of the way lies in the sun. Within a few hundred steps that light is the sun's own, a little creamy; blue it is in the shade, and before the mountains)
+    hue = mix(hue, SKYLIT_SUN / luminance(SKYLIT_SUN), 0.66 * (1.0 - max(litAgainst(cosSun), 0.85 * inJungle)) * sunny * smoothstep(0.02, 0.20, gSunDir.y) * (1.0 - smoothstep(220.0, 700.0, t)));
     return hue * (mix(1.0, SKYLIT_AHEAD, smoothstep(-0.10, 0.85, cosSun)) / max(stateFetch(STATE_EXPOSURE).r, 0.25)) * (SKYLIT * (1.0 + 1.1 * inJungle) * SKYLIT_REACH * (1.0 - exp(-t / SKYLIT_REACH)) * day * mix(0.55, 1.0, smoothstep(0.15, 0.50, gSunDir.y)) * mix(1.0, 0.72, high) * AIR_BODY * M_AIR * (1.0 - 0.75 * rainStrength));
 }
 // The air of the tropics. Where the jungle comes down to the sea the air is wet and warm, one could almost take hold of it: it glows on the side of the sun, and what stands in it, a palm tree
@@ -287,6 +294,72 @@ float bodyAt(vec3 q, float t, float floorY) {
     return smoothstep(0.5, 10.0, t) * exp(-t / BODY_REACH) * exp2(-max(q.y - floorY, 0.0) / BODY_HIGH) * (0.10 + 4.2 * n * n * n);
 }
 
+// ---- the light that lives in the air ---------------------------------------------------------------
+// (28/12, set beside others in nineteen places.) What stood a hundred blocks off was a third darker here than there, and blue: it looked cut out, and the air before it dead. The lowest air is damp. It
+// lies over water and fields and between the houses, and by day it is full of sun. That light has gone from grain to grain and has forgotten where it came from, so it comes back to an eye that has
+// the sun behind it as well: the post right here is black, the next one brown, the windows on the far shore are pearl. It is as warm as the sun that feeds it (blue is the colour of shade), it ends
+// where a cloud or a house takes the sun away, and it keeps away from what is close, or it would be milk.
+#ifndef LIT_AIR
+#define LIT_AIR 0.0032
+#endif
+// how much of the sun in it comes back to whoever has the sun behind him (1: as much as goes to every other side)
+#ifndef LIT_FILL
+#define LIT_FILL 1.0
+#endif
+// ... and how much it takes of what stands behind it (it gives more than it takes: see BODY_TAKES)
+#ifndef LIT_TAKES
+#define LIT_TAKES 0.70
+#endif
+// (the damp over the ground halves every so many blocks further up, the finer haze above it more slowly; and all of it is over after a few hundred steps: the mountains stay)
+#ifndef LIT_HIGH
+#define LIT_HIGH 10.0
+#endif
+// (it begins behind whatever the picture is about: a cabin fifty steps away and the firs round it are to be as deep as if there were no air at all)
+#ifndef LIT_FROM
+#define LIT_FROM 30.0
+#endif
+#ifndef LIT_FULL
+#define LIT_FULL 105.0
+#endif
+#ifndef LIT_FAR
+#define LIT_FAR vec3(0.80, 0.98, 1.20)
+#endif
+#ifndef LIT_REACH
+#define LIT_REACH 75.0
+#endif
+// the shade in it: the sky as one sees it in mother of pearl, hardly blue at all
+#ifndef LIT_PEARL
+#define LIT_PEARL 0.62
+#endif
+float litAir() {
+    float up = smoothstep(-0.10, 0.12, gSunDir.y), noon = smoothstep(0.55, 0.95, gSunDir.y);
+    // (rain, dust and the jungle have an air of their own)
+    return LIT_AIR * up * mix(1.0, 0.72, noon) * AIR_BODY * M_AIR * (1.0 - rainStrength) * (1.0 - 0.75 * inDesert) * (1.0 - 0.85 * inJungle) * (1.0 - 0.60 * inSwamp);
+}
+// its light, for a ray that makes this angle with the sun: E: the sun (and what the sky's own tables make of it), amb: the mean of the sky
+float litPhase(float cosT) { float p = mix(phaseHG(cosT, 0.76), phaseHG(cosT, 0.30), 0.42); return LIT_FILL * 0.0796 + 0.60 * p / (1.0 + BODY_KNEE * p); }
+// (the sun is warm by itself after its way through the air. With all the gold of the haze on top of it the cypresses of an afternoon turned brown)
+vec3 litSunlight(vec3 E, float cosT) { vec3 g = airSunTint(); return E * mix(vec3(1.0), mix(vec3(1.0), g / luminance(g), 0.70 * (1.0 - rainStrength)), 0.30) * litPhase(cosT); }
+vec3 litSkylight(vec3 amb) { return mix(amb, vec3(luminance(amb)) * vec3(1.05, 1.00, 1.03), LIT_PEARL); }
+// cream in the middle distance, mother of pearl further off: laid over a wood on the horizon the cream was dust
+vec3 litTone(float t) { return mix(vec3(1.0), LIT_FAR, smoothstep(60.0, 180.0, t)); }
+// h: height over the floor of the valley, t: blocks from the eye
+float litAt(vec3 q, float t, float floorY) {
+    float h = max(q.y - floorY, 0.0), n = noise2(q.xz * 0.021 + vec2(gTime * 0.009, q.y * 0.045 - gTime * 0.006));
+    return (0.76 * exp2(-max(h - 1.5, 0.0) / LIT_HIGH) + 0.24 * exp2(-h / 46.0)) * smoothstep(LIT_FROM, LIT_FULL, t) * exp(-t / LIT_REACH) * (0.62 + 0.76 * n);
+}
+
+// The same air along a mirrored ray, in one piece and without the shadows in it: what stands on the far shore wears as much of it on the water as above it, or a pale house had a dark
+// picture. (The way from the eye to the water is marched later, with everything else.) from: where the ray leaves the water, off: blocks from the eye to there. rgb: its light, a: what it lets through
+vec4 litAirPath(vec3 from, vec3 dir, float len, float off, vec3 amb) {
+    float now = litAir() * (1.0 - litAgainst(dot(dir, gSunDir)));
+    if (now < 1e-6) return vec4(0.0, 0.0, 0.0, 1.0);
+    float y = from.y - valleyFloor(), m = off + 0.5 * len;
+    float tau = now * (0.76 * layerPath(y, dir.y, len, 1.5, LIT_HIGH * 1.4427) + 0.24 * layerPath(y, dir.y, len, 0.0, 66.4)) * smoothstep(LIT_FROM, LIT_FULL, m) * exp(-m / LIT_REACH);
+    vec3 E = stateFetch(STATE_LIGHT) * PI * atmSkyGain(gSunDir.y);
+    return vec4((litSunlight(E, dot(dir, gLightDir)) * 0.85 + litSkylight(amb)) * litTone(m) * tau, exp(-tau * LIT_TAKES));
+}
+
 // Swamps steam, jungles sweat, old dark forests breathe cold: how dense, and (rgb) in which colour
 vec4 biomeAir() {
 #ifdef BIOME_AIR
@@ -300,7 +373,8 @@ vec4 biomeAir() {
 #endif
 }
 
-FogMedium fogMedium(vec3 worldPos, float mist, Haze hz, float rainHere) {
+// roofed: 1 where something hangs over this place (rainRoof)
+FogMedium fogMedium(vec3 worldPos, float mist, Haze hz, float rainHere, float roofed) {
     float h = worldPos.y - FOG_SEA_LEVEL;
     vec2 pr = airProfile(h);
     FogMedium m;
@@ -310,15 +384,25 @@ FogMedium fogMedium(vec3 worldPos, float mist, Haze hz, float rainHere) {
     m.scaM = 0.0;
     m.extM = 0.0;
     m.tint = vec3(1.0);
+    // (neither mist nor rain, dust or snow in the room one stands in, and none in a cave. But through its mouth one sees the storm over the land.
+    // Mist and dust drift under a bridge and into a porch; rain falls under no roof at all)
+    float outside = 1.0 - eyeIndoors() * (1.0 - smoothstep(5.0, 16.0, length(worldPos - cameraPosition))), falls = outside;
+#ifdef RAIN_ROOF_MAP
+    falls *= 1.0 - roofed;
+    outside *= 1.0 - roofed * eyeIndoors();
+#else
+    outside *= 1.0 - inCave * eyeIndoors();
+    falls = outside;
+#endif
     if (mist > 0.001) {
         // drifting, uneven banks of fog hugging the ground
         vec3 q = worldPos * 0.011 + vec3(gTime * 0.012, 0.0, gTime * 0.007);
         float n = noise2(q.xz + q.y * 0.6) * 0.6 + noise2(q.xz * 2.3 + 7.1 - q.y) * 0.4;
-        float d = mist * 0.0062 * exp(-max(h, 0.0) / 12.0) * (0.12 + 2.6 * n * n * n) * (1.0 - eyeIndoors() * (1.0 - smoothstep(5.0, 16.0, length(worldPos - cameraPosition))));       // (not in the room: the rain keeps out of it as well, below)
+        float d = mist * 0.0062 * exp(-max(h, 0.0) / 12.0) * (0.12 + 2.6 * n * n * n) * outside;
         // and over the sea and the lowlands a wide thin sheet of it, with a surface that heaves: seen from a height, the low
         // sun turns it to gold
         float top = 15.0 + 17.0 * noise2(worldPos.xz * 0.0046 + vec2(gTime * 0.004, 11.0));
-        d += mist * 0.0032 * (1.0 - smoothstep(top - 12.0, top + 9.0, h)) * (0.45 + 0.9 * n) * gGolden;
+        d += mist * 0.0032 * (1.0 - smoothstep(top - 12.0, top + 9.0, h)) * (0.45 + 0.9 * n) * gGolden * outside;
         m.scaM += d;
         m.extM += d;
     }
@@ -326,12 +410,13 @@ FogMedium fogMedium(vec3 worldPos, float mist, Haze hz, float rainHere) {
     // By day the hollows keep a breath of the night's damp: banks low over the water and the meadows, thicker the more humid the
     // air. The land dips into them and rises out of them, the sun lights them and the shadows of the clouds cut through: this is
     // the part of the air that has a shape. (Near the eye they are thin, as the rest: airStretch)
-    {
+    float damp = dampNow(hz);
+    if (damp > 0.0) {
         vec3 q = worldPos * vec3(0.0085, 0.020, 0.0085) + vec3(gTime * 0.008, -gTime * 0.002, gTime * 0.005);
         float n = noise2(q.xz + q.y) * 0.62 + noise2(q.xz * 2.7 - q.y * 1.6 + 9.0) * 0.38;
         // (the damp is a layer some tens of metres deep that lies over hills as well as hollows, thickest in the first hours after
         // dawn and again before dusk: that is when a wood is full of beams)
-        float d = AIR_BODY * M_AIR * dampNow(hz) * exp(-max(h - 2.0, 0.0) / AIR_DAMP_H) * (0.15 + 2.6 * n * n * n);
+        float d = AIR_BODY * M_AIR * damp * exp(-max(h - 2.0, 0.0) / AIR_DAMP_H) * (0.15 + 2.6 * n * n * n);
         m.scaM += d * 0.97;
         m.extM += d;
     }
@@ -364,7 +449,7 @@ FogMedium fogMedium(vec3 worldPos, float mist, Haze hz, float rainHere) {
         d += stormMist() * mix(0.55, 1.55, curtain) * exp(-max(worldPos.y - FOG_SEA_LEVEL, 0.0) / STORM_MIST_H);
         // and the mist that gathers low, over water and in the hollows, in drifting patches
         d += rainStrength * 0.0007 * (0.4 + 1.2 * n * n) * exp(-max(worldPos.y - FOG_SEA_LEVEL, 0.0) / 12.0);
-        d *= (1.0 - max(dryStorm, snowStorm)) * (1.0 - eyeIndoors() * (1.0 - smoothstep(5.0, 16.0, length(worldPos - cameraPosition))));       // (it does not rain into the room one stands in)
+        d *= (1.0 - max(dryStorm, snowStorm)) * falls;
         m.scaM += d * 0.93;
         m.extM += d;
     }
@@ -383,7 +468,7 @@ FogMedium fogMedium(vec3 worldPos, float mist, Haze hz, float rainHere) {
         float wall = noise2(worldPos.xz * 0.0031 - vec2(gTime * 0.14, gTime * 0.05));
         bool sand = dryStorm > snowStorm;
         float d = gale * (0.2 + 2.2 * n * n) * mix(0.55, 1.6, wall) * mix(0.0025, 0.0150, sand ? 1.0 : 0.0);
-        d *= exp(-max(h - 8.0, 0.0) / (sand ? 62.0 : 48.0));
+        d *= exp(-max(h - 8.0, 0.0) / (sand ? 62.0 : 48.0)) * outside;
         vec3 c = sand ? vec3(1.0, 0.66, 0.34) : vec3(0.74, 0.84, 1.0);
         m.tint = mix(m.tint, c, d / max(d + m.scaM, 1e-6));
         m.scaM += d * (sand ? 0.93 : 0.98);

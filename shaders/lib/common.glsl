@@ -25,6 +25,13 @@ uniform vec3 cameraPositionFract;
 // The place of the eye for whatever lies still in the world and is worked out from a pattern. It is counted from the middle of 16384 blocks and not from their edge: with a plain "& 1023" everything began anew
 // where everybody walks, at the origin, and every flake, spark and firefly in sight jumped at once
 vec3 eyePlace() { return vec3(((cameraPositionInt + 8192) & 16383) - 8192) + cameraPositionFract; }
+// A field of cells that drifts with the wind. The clock of the game begins anew every hour: the drift is made to fit, so that the field has then moved by just so many cells, and a cell counted
+// by its rest (mod(cell, hourly(..))) stays the one it was. v: blocks per second
+vec3 hourly(inout vec3 v, float cell) {
+    vec3 k = round(v * 3600.0 / cell);
+    v = k * cell / 3600.0;
+    return mix(abs(k), vec3(4096.0), equal(k, vec3(0.0)));
+}
 uniform vec3 previousCameraPosition;
 uniform vec3 sunPosition;
 // What the wind moves leaves in colortex9 how far it has come since the last frame (parts of the screen, times this, around 0.5), its distance / 512 and a 1
@@ -95,7 +102,13 @@ uniform float inCrimson;     // landscapes of the Nether (none of them: the wast
 uniform float inWarped;
 uniform float inSoul;
 uniform float inBasalt;
+#ifdef NO_SKY_WORLD
+const float inCave = 0.0;    // (told by the light of the sky and by the height of the sea: half of the End was one)
+#else
 uniform float inCave;        // deep underground, no daylight
+#endif
+// the rain, as far as the eye has to do with it: deep in a cave nobody knows what weather it is
+#define rainSeen (rainStrength * (1.0 - inCave))
 uniform float lensWet;       // just came out of the water
 
 #include "/lib/basics.glsl"
@@ -186,7 +199,8 @@ float worldFar() { return far; }
 #endif
 // How far the edge of the world has dissolved into what lies behind it (0 solid .. 1 gone). p: from the eye
 // (only the last tenth of the way: a tower that lets the clouds shine through is a ghost, not a tower far off)
-float worldEdgeFade(vec3 p) {
+// water: what is seen there is water (or lies behind it)
+float worldEdgeFade(vec3 p, bool water) {
     float d = length(p.xz), r = d / worldFar();
 #ifdef FAR_TERRAIN
     return smoothstep(0.90, 0.99, r);
@@ -196,10 +210,17 @@ float worldEdgeFade(vec3 p) {
     // is a landmark: it stays for as long as the game has it
     float down = smoothstep(0.05, 0.30, -p.y / max(d, 1.0));
     // (the sea is no landmark. From a balcony over a bay its last chunk drew a line right across the water, and past it the same sea went on in another colour: it goes over into it bit by bit)
-    float sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+    // (only for water: told by the height alone, beaches and the low country went with it. Told by the exact height it failed on the waves and on the rounding of a distant depth, and the sea
+    // ended seen from high up in a ruled circle)
+    float sea = 0.0;
+#ifndef NO_SKY_WORLD
+    if (water) sea = (1.0 - smoothstep(0.7, 2.6, abs(p.y + cameraPosition.y - 62.9))) * smoothstep(0.012, 0.045, -p.y / max(d, 1.0));
+#endif
     return smoothstep(mix(mix(1.03, 0.90, down), 0.62, sea), mix(1.08, 0.99, max(down, sea)), r);
 #endif
 }
+
+float worldEdgeFade(vec3 p) { return worldEdgeFade(p, false); }
 
 // ------------------------------------------------------------------------------------------------
 // Spaces.  "player" = camera centred, world aligned (what Iris docs call player/feet space, minus bob)

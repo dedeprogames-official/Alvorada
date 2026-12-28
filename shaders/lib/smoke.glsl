@@ -39,6 +39,7 @@ layout(r32ui) uniform uimage2D carveDirImg;
 void smokeReport(vec3 middle, float sky, uint kind) {
     if (max(abs(middle.x), abs(middle.z)) > 250.0) return;                                                      // (its number would stand for a place on the other side)
     ivec3 c = ivec3(floor(middle + cameraPositionFract)) + cameraPositionInt;
+    if (c.y < -64 || c.y > 447) return;
     uint h = uint(c.x) * 0x9E3779B1u ^ uint(c.y) * 0x85EBCA77u ^ uint(c.z) * 0xC2B2AE3Du;
     h ^= h >> 15;
     imageStore(carveDirImg, smokeCell(int((h * 0x2C1B3C6Du) >> 21), frameCounter), uvec4(smokePack(c, sky, kind)));
@@ -47,30 +48,36 @@ void smokeReport(vec3 middle, float sky, uint kind) {
 #endif
 
 #ifdef SMOKE_ON
-struct Fire { vec3 at; float top, wide, sky, many, roof, seed; bool open; };             // at: its foot, top: how high the smoke goes, wide: of the flames, roof: 1 if something is in its way
+struct Fire { vec3 at; float top, wide, sky, many, roof, seed; bool open; vec4 low, high; };  // low, high: blocks to the next wall (+x, -x, +z, -z) near the fire and under its roof.  at: its foot, top: how high the smoke goes, wide: of the flames, roof: 1 if something is in its way
 vec2 smokeWind() {
     float gust = 0.55 + 0.45 * sin(gTime * 0.23 + 1.7 * sin(gTime * 0.091));
     return vec2(0.88, 0.47) * mix(0.10, 0.34, gust) * (1.0 + 1.3 * rainStrength + 1.6 * thunderStrength);
 }
+// how much of the wind reaches it: none under a roof, little where the sky is hidden. (Indoors the draught bent the column through the walls)
+float smokeOpen(Fire s) { return (1.0 - s.roof) * smoothstep(0.30, 0.80, s.sky); }
 float smokeRise(Fire s) { return 1.45 * (1.0 + 0.55 * log2(1.0 + s.wide)); }            // blocks a second: a big fire draws harder
 float smokeWide(Fire s, float h) {
     // (over a broad fire the air rushes in from all sides and ties the column up before it opens)
     float r = s.wide * mix(1.0, 0.74, smoothstep(0.0, 2.2 * s.wide, h)) + 0.082 * h + 0.12 * (1.0 - exp(-h * 1.1));
-    return r * (1.0 + 1.4 * s.roof * smoothstep(0.70, 1.0, h / s.top));                 // (and under a ceiling it spreads)
+    return r * (1.0 + 2.6 * s.roof * smoothstep(0.66, 1.0, h / s.top));                 // (and under a ceiling it spreads and lies there, up to the walls)
 }
 // The drum that holds all of a column, whatever the wind does to it: xy: its middle, z: how wide (blocks, from the eye). shadowcomp_smoke.glsl leaves it in the table beside the fire, in two cells
 // (SMOKE_DRUM), and a ray that misses it need not ask for anything else. (Every pixel used to read all there is to know about every fire around: a tenth of the frame, with no fire in the picture)
 vec3 smokeDrum(Fire s, vec2 wind) {
-    vec2 lean = wind * (0.30 * s.top * sqrt(s.top) / (1.0 + 0.35 * s.wide));
+    vec2 lean = wind * (0.30 * s.top * sqrt(s.top) / (1.0 + 0.35 * s.wide) * smokeOpen(s));
     return vec3(s.at.xz + lean * 0.5, 0.5 * length(lean) + 0.18 * s.top + smokeWide(s, s.top) * 1.5 + 0.25);
 }
-const int SMOKE_DRUM = 512;
+const int SMOKE_DRUM = 512, SMOKE_WALLS = 80;                              // (cells of the list, behind the eight of every fire)
 #endif
 
 #if defined SMOKE_ON && defined SMOKE_READER
 uniform usampler2D carveDirTex;
 // (and cloudBillowTex, which the clouds have asked for already)
 
+#ifdef VOXEL_LIGHT
+// (what smoke does not pass: blocks, glass and water. Leaves let it through)
+bool smokeStopped(uint v) { return voxelKind(v) == VOX_SOLID || (voxelKind(v) == VOX_TINT && !voxelIsLeaf(v)); }
+#endif
 Fire smokeFire(int i) {
     float v[8];
     for (int k = 0; k < 8; k++) v[k] = uintBitsToFloat(texelFetch(carveDirTex, ivec2(i * 8 + k, SMOKE_LIST), 0).r);
@@ -82,19 +89,26 @@ Fire smokeFire(int i) {
     f.many = max(v[6], 1.0);
     f.open = v[7] > 1.5;
     f.roof = fract(v[7]) > 0.25 ? 1.0 : 0.0;
-    f.seed = f.open ? 3.0 : fract(dot(vec3((ivec3(floor(f.at + cameraPositionFract + 0.01)) + cameraPositionInt) & 1023), vec3(0.137, 0.071, 0.293))) * 17.0;       // (of its block, not of the eye: it must not change while one walks)
+    f.low = unpackUnorm4x8(texelFetch(carveDirTex, ivec2(SMOKE_WALLS + i * 2, SMOKE_LIST), 0).r) * 25.5;
+    f.high = unpackUnorm4x8(texelFetch(carveDirTex, ivec2(SMOKE_WALLS + i * 2 + 1, SMOKE_LIST), 0).r) * 25.5;
+    // (an open fire grows and wanders: by the stretch of land it is on. They all had one number, and a row of burning houses smoked in step)
+    f.seed = f.open ? fract(dot(vec3(ivec3(floor((f.at + cameraPositionFract + vec3(cameraPositionInt & 2047)) / 16.0)) & 127), vec3(0.137, 0.071, 0.293))) * 17.0 : fract(dot(vec3((ivec3(floor(f.at + cameraPositionFract + 0.01)) + cameraPositionInt) & 1023), vec3(0.137, 0.071, 0.293))) * 17.0;       // (of its block, not of the eye: it must not change while one walks)
     return f;
 }
 
 // the middle of the column, h above the embers: what the wind has done to it since, and which way it was pushed when it was born
 vec2 smokeMiddle(Fire s, float h, vec2 wind) {
     float born = gTime - h / smokeRise(s), calm = 1.0 / (1.0 + 0.35 * s.wide);
-    return wind * (0.30 * h * sqrt(h) * calm) + (noise2v(vec2(born * 0.37 * calm + s.seed, s.seed * 3.7)) - 0.5) * (0.10 + 0.21 * h) + (noise2v(vec2(born * 1.15 * calm + s.seed * 5.0, 9.0)) - 0.5) * (0.06 + 0.075 * h);
+    return wind * (0.30 * h * sqrt(h) * calm * smokeOpen(s)) + (noise2v(vec2(born * 0.37 * calm + s.seed, s.seed * 3.7)) - 0.5) * (0.10 + 0.21 * h) + (noise2v(vec2(born * 1.15 * calm + s.seed * 5.0, 9.0)) - 0.5) * (0.06 + 0.075 * h);
 }
 // how much of it is at p (from the embers): the share of light that it takes away in a block is 1 - exp(-this)
 float smokeAt(Fire s, vec3 p, vec2 wind, bool fine) {
     float h = p.y;
     if (h <= 0.0 || h >= s.top) return 0.0;
+    // nothing goes through a wall: beyond the next one, each of the four ways, there is none of it
+    vec4 wall = h < 0.5 * s.top ? s.low : s.high;
+    float inside = saturate((min(min(wall.x - p.x, wall.y + p.x), min(wall.z - p.z, wall.w + p.z)) + 0.05) * 2.6);
+    if (inside <= 0.0) return 0.0;
     float r = smokeWide(s, h);
     vec2 q = p.xz - smokeMiddle(s, h, wind);
     float e = length(q) / r;
@@ -114,7 +128,8 @@ float smokeAt(Fire s, vec3 p, vec2 wind, bool fine) {
     float thin = 6.2 * pow(0.13 / r, 1.12) * pow(1.0 + s.wide / 0.13, 0.55) * (s.open ? 1.0 / (1.0 + 0.12 * s.wide) : 1.0);
     // (under a roof it is only half of it: the rest has found its way out, and nobody lives in a smokehouse)
     thin *= mix(1.0, 0.42, s.roof);
-    return max(d, 0.0) * thin * smoothstep(0.0, 0.85 + 0.5 * s.wide, h) * (1.0 - smoothstep(mix(0.42, 0.80, s.roof), 1.0, h / s.top));
+    thin *= 1.0 + 0.9 * s.roof * smoothstep(0.66, 0.90, h / s.top) * inside;           // (and what has gathered under the ceiling is thick)
+    return max(d, 0.0) * thin * inside * smoothstep(0.0, 0.85 + 0.5 * s.wide, h) * (1.0 - smoothstep(mix(0.42, 0.94, s.roof), 1.0, h / s.top));
 }
 // The body of a fire of many blocks, above the flames that stand on every single one of them. x: heat, y: how much of it there is (per block)
 float smokeFlames(Fire s) { return 0.55 + 1.15 * pow(s.many, 0.36); }                                       // how high they reach
@@ -164,7 +179,8 @@ vec4 renderSmoke(vec3 rd, float dist, float dither, float pixelAngle) {
         if (abs(rd.y) > 1e-4) { float y0 = s.at.y / rd.y, y1 = (s.at.y + s.top) / rd.y; t0 = max(t0, min(y0, y1)); t1 = min(t1, max(y0, y1)); }
         else if (s.at.y > 0.0 || s.at.y + s.top < 0.0) continue;
         if (t1 <= t0) continue;
-        float fade = 1.0 - smoothstep(0.75, 1.0, length(s.at) / SMOKE_REACH), sky = skyVisibility(s.sky), blaze = s.open && s.many > 2.5 ? smokeFlames(s) * 1.6 : 0.0;
+        // (the fires are read out of the box of the shadows: at its rim they went out all at once)
+        float fade = 1.0 - smoothstep(0.75, 0.97, length(s.at) / min(SMOKE_REACH, shadowDistance)), sky = skyVisibility(s.sky), blaze = s.open && s.many > 2.5 ? smokeFlames(s) * 1.6 : 0.0;
         vec3 grain = s.open ? vec3(0.250, 0.235, 0.225) : vec3(0.80, 0.835, 0.88);
 #ifdef NO_SKY_WORLD
         float cs = 0.0;
@@ -186,6 +202,9 @@ vec4 renderSmoke(vec3 rd, float dist, float dither, float pixelAngle) {
             if (h < blaze) ds = min(ds, 0.10 + 0.12 * s.wide);
             if (first) { t += ds * dither; first = false; p = rd * t - s.at; if (t >= t1) break; }
             float d = smokeAt(s, p, wind, true) * fade;
+#ifdef VOXEL_LIGHT
+            if (d > 0.0) { vec3 vc = voxelCoord(p + s.at); if (insideVoxels(vc) && smokeStopped(texelFetch(voxelTex, ivec3(vc), 0).r)) d = 0.0; }
+#endif
             vec3 glow = vec3(0.0);
             float burn = 0.0;
             if (p.y < blaze) {
@@ -205,7 +224,7 @@ vec4 renderSmoke(vec3 rd, float dist, float dither, float pixelAngle) {
                 // the fire under it
                 float over = max(p.y - 0.6 * s.wide, 0.0) / (1.0 + 0.7 * s.wide);
                 vec3 lamp = blockLightAt(saturate(1.0 - over * 0.085), p + s.at, vec3(0.0));
-                vec3 below = lamp / (1.0 + maxOf(lamp) * eye * 0.125) * (flick * (s.open ? 0.55 : 0.34) * exp(-over * 0.42)) * vec3(1.10, 0.92, 0.74);
+                vec3 below = lamp / (1.0 + maxOf(lamp) * eye * 0.125) * (flick * (s.open ? 0.55 : 0.34) * exp(-over * 0.42)) * (lamp.b > lamp.r ? vec3(1.0) : vec3(1.10, 0.92, 0.74));          // (soul fire is blue in its smoke as well)
 #ifdef VOXEL_LIGHT
                 // (and whatever else shines in the room, in its own colour: without that the smoke in a lit kitchen hung there like soot)
                 vec3 room = voxelLight(p + s.at) * 0.9;

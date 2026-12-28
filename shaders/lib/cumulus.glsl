@@ -73,6 +73,7 @@ const float CU_LOW_SIZE = 0.72, CU_UP_SIZE = 1.45;                              
 // Every landscape photographer waits for the moment when the sun comes out where he stands, and the shade of the clouds lies on the land behind. So the field is a little
 // thinner along the line from the eye to the sun: clouds that drift into it shrink to scraps, the big ones pass beside it. (The same field casts the shadows, so what
 // one sees and what falls on the land agree)
+// (It is made for whoever stands on the ground. Carried up into the sky with the eye it was a hole that opened in every cloud one flew at, and they stepped aside to let one pass)
 // It is a lane and not a hole. A ray crosses the layer aslant: at noon within a few hundred metres, in the afternoon along four kilometres, in the hour of gold along
 // ten and more, and if chance had its way it would meet a cloud every single time: the disc would hang in the sky, and nothing on the land would be lit by it.
 // r: metres from the eye, base: altitude of the storey, deep: how thick it is
@@ -82,7 +83,7 @@ float cuLane(vec2 r, float base, float deep, float wide) {
     vec2 way = L.xz / max(high, 1e-4);
     float u = dot(r, way), v = dot(r, vec2(-way.y, way.x)), from = max((base - CLOUD_CAM.y) / slope, 0.0), to = from + deep / slope;
     float lane = exp(-sqr(v / (mix(400.0, 380.0, late) * wide + 0.036 * late * max(u, 0.0)))) * smoothstep(from * 0.55 - 300.0, from * 0.95, u) * (1.0 - smoothstep(to, to * 1.35 + 200.0, u));
-    return 0.01 * float(SUN_WINDOW) * mix(1.0, 1.7, late) * lane * gDayFactor * smoothstep(0.004, 0.05, high);      // (straight overhead there is no direction for a lane)
+    return 0.01 * float(SUN_WINDOW) * mix(1.0, 1.7, late) * lane * gDayFactor * smoothstep(0.004, 0.05, high) * smoothstep(60.0, 420.0, base - CLOUD_CAM.y);      // (straight overhead there is no direction for a lane)
 }
 #endif
 
@@ -188,6 +189,8 @@ void marchStorey(bool up, vec3 rd, float cosTheta, CloudLight cl, Weather w, flo
     float noon = gDayFactor * (1.0 - gGolden);
     vec3 skyFill = mix(vec3(1.0), CU_SKYFILL * vec3(0.93, 1.0, 1.10), noon);
     int taps = clamp(lightSteps - 1, 3, 6);
+    // (whoever flies at the height of a storey sees it from within or from right beside: there the steps near the eye are small, or a cloud was one flat wall or nothing at all)
+    float within = 1.0 - smoothstep(30.0, 220.0, max(base - CLOUD_CAM.y, CLOUD_CAM.y - base - deep));
     float t = t0 + max((t0 + 500.0) * grow, least) * dither, rnd = dither;
     vec3 J = vec3(0.0);
     bool ask = true;
@@ -195,6 +198,7 @@ void marchStorey(bool up, vec3 rd, float cosTheta, CloudLight cl, Weather w, flo
         if (t >= t1) break;
         rnd = fract(rnd + 0.61803399);
         float px = t * pix, stride = max((t + 500.0) * grow, least);
+        if (within > 0.0) stride = mix(stride, min(stride, 5.0 + 0.13 * t), within);
         vec3 p = rd * t;
         float alt = cloudAltitude(p), h = (alt - base) / deep;
         vec3 q = vec3(p.x + drift.x, alt, p.z + drift.y);
@@ -203,6 +207,11 @@ void marchStorey(bool up, vec3 rd, float cosTheta, CloudLight cl, Weather w, flo
         if (map <= -0.30) { t += max(stride, min((-map - 0.30) * 170.0 * size, stride * 2.5)) * (0.85 + 0.30 * rnd); continue; }
         float v = cuLoaf(map, h, deep, q, size), d = 0.0;
         if (v > 0.0) d = saturate(cuEaten(v, q, h, up, px) * mix(CU_FIRM * 0.7, CU_FIRM * 2.0, smoothstep(0.10, 0.60, h)) * mix(1.60, 0.743, CLOUD_SOFTNESS));    // (firm where it boils, soft where it forms)
+        if (within > 0.0 && t < 260.0 && v > -0.12) {
+            // (mist is no even soup: banks and clear pockets a few steps wide, that stay where they are while one passes through them)
+            float shred = textureLod(cloudDetailTex, (q + vec3(0.0, -gCloudTime * CLOUD_SPEED * 1.6, 0.0)) * (1.0 / 74.0), 0.0).r + 0.5 * textureLod(cloudDetailTex, q.zxy * (1.0 / 29.0), 0.0).g;
+            d = mix(d, saturate(max(d, 0.10 * smoothstep(-0.12, 0.05, v)) * (2.6 * shred - 0.85)), within * (1.0 - smoothstep(90.0, 260.0, t)));
+        }
         float crease = gCuCrease;
         float dt = stride * (0.62 + 0.76 * (1.0 - T));
         if (d > 0.003) {

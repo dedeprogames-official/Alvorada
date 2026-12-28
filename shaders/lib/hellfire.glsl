@@ -17,6 +17,18 @@ bool lavaInSight(vec3 p) {
     ivec2 q = ivec2(uv * viewSize());
     return (int(texelFetch(colortex3, q, 0).a * 255.0) & 63) == MAT_LAVA && abs(linearDepth(sceneDepth1(q)) + v.z) < 2.0 + -v.z * (0.03 + 1.4 / max(-p.y, 1.0));      // (the swell shifts it)
 }
+// ... and where the foot is outside of the picture, the map of the sea is asked: the spray must not go out because one looks a little higher
+bool lavaThere(vec3 p) {
+    vec3 v = playerToView(p);
+    vec2 uv = viewToScreen(v).xy;
+    if (v.z <= -1.0 && minOf(min(uv, 1.0 - uv)) >= 0.0) return lavaInSight(p);
+#if !defined VOXY_PATCH && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS && defined COLORED_LIGHT
+    vec2 c = p.xz + cameraPositionFract.xz + 96.0;
+    if (minOf(min(c, 192.0 - c)) > 2.0) { vec2 r = textureLod(lavaTex, c / 192.0, 0.0).rg; return r.y > 0.5 && r.x > LAVA_LEVEL + 24.0; }
+#endif
+    return false;
+}
+
 // A lump of melt at p (relative to the eye) that moves with v. heat 1 .. 0. It is a solid thing with an edge, no glow
 // painted into the air: what light there is around it comes from the bloom, as with the lava itself.
 void fireDrop(inout vec4 o, vec3 rd, float dist, float pixelAngle, vec3 p, vec3 v, float radius, float heat) {
@@ -56,7 +68,7 @@ void renderBursts(inout vec4 o, vec3 rd, float dist, float pixelAngle) {
         // far from its axis there is nothing to see
         float s = dot(site.xz, rd.xz) / (flatR * flatR);
         if (s < 1.0 || length(rd.xz * s - site.xz) > 12.0 || rd.y * s < site.y - 4.0 || rd.y * s > site.y + 26.0) continue;
-        if (!lavaInSight(site)) continue;
+        if (!lavaThere(site)) continue;
         float power = mix(0.70, 1.20, b.w);
         for (int n = 0; n < 52; n++) {
             vec3 q = hash33(vec3(float(n) + 0.5, b.w * 91.0, 17.0));
@@ -78,15 +90,17 @@ void renderDebris(inout vec4 o, vec3 rd, float dist, float pixelAngle) {
         float clock = gTime + float(j) * 3.1, k = floor(clock / PERIOD), t = clock - k * PERIOD;
         vec3 r = hash33(vec3(k, float(j), 71.0)), r2 = hash33(vec3(k, float(j), 93.0));
         if (r.x > 0.60 || t > 3.6) continue;
-        float az = TAU * r.y, D = mix(38.0, 150.0, r.z);
         vec3 v = vec3((r2.x - 0.5) * 13.0, -3.0, (r2.y - 0.5) * 13.0);
-        vec3 p0 = vec3(cos(az) * D, 104.0 - cameraPosition.y, sin(az) * D);
+        // (a place in the world, in the square of 160 blocks one stands in: it used to be so many blocks from the eye, and the lump walked along)
+        vec2 square = floor(cameraPosition.xz / 160.0), spot = (square + hash33(vec3(square + vec2(k, float(j) * 37.0), 5.0)).xy) * 160.0;
+        vec3 p0 = vec3(spot.x - cameraPosition.x, 104.0 - cameraPosition.y, spot.y - cameraPosition.z);
+        if (dot(p0.xz, p0.xz) < 400.0) continue;
         for (int n = 0; n < 14; n++) {
             float tt = t - float(n) * 0.038;                                             // the lump first, then its crumbs
             if (tt <= 0.0) break;
             vec3 p = p0 + v * tt - vec3(0.0, 5.5 * tt * tt, 0.0);
             if (p.y + cameraPosition.y < LAVA_LEVEL) continue;
-            float f = 1.0 - float(n) / 14.0;
+            float f = (1.0 - float(n) / 14.0) * smoothstep(0.0, 0.35, t);                  // (it breaks loose, it does not appear)
             vec3 jitter = (hash33(vec3(float(n) + 0.5, k, 3.0)) - 0.5) * 0.9 * (1.0 - f);
             fireDrop(o, rd, dist, pixelAngle, p + jitter, v - vec3(0.0, 11.0 * tt, 0.0), n == 0 ? 0.34 * mix(0.7, 1.2, r2.z) : mix(0.03, 0.14, f * f), n == 0 ? 0.95 : 0.85 * f);
         }
@@ -104,7 +118,8 @@ float renderHellfire(inout vec3 color, vec3 rd, float dist, float pixelAngle) {
     share = o.a;
 #endif
     // lightning between the smoke and the land
-    if (gStrike > 0.01 && dist > length(gStrikePos.xz)) {
+    float toBolt = length(gStrikePos.xz), along = max(dot(rd.xz, gStrikePos.xz) / max(toBolt, 1.0), 0.08);      // (the bolt hangs in an upright plane: how far this ray runs to it)
+    if (gStrike > 0.01 && dist > toBolt / along) {
         vec3 c = boltShape(rd, pixelAngle, 106.0, mix(34.0, 72.0, fract(gStrikeSeed.x * 11.0)), 1.0) * mix(HELL_STRIKE, vec3(1.0, 0.62, 0.30), 0.45) * gStrike * 5.0;
         share = max(share, saturate(luminance(c) / max(luminance(color + c), 1e-7)));
         color += c;
