@@ -312,6 +312,7 @@ if (vLight.y > 0.05 && rainStrength < 0.9) reliefShade = int(clamp((1.0 - lit.x)
 #ifdef USE_PARALLAX
 float eyeDist = length(vWorldPos - cameraPosition), packSky = 1.0, packFlank = 0.0;
 vec3 packN = vec3(0.0, 0.0, 1.0);
+vec2 flankShift = vec2(0.0);
 vec2 sheet = vec2(textureSize(normals, 0).x > 1 ? textureSize(normals, 0) : textureSize(gtexture, 0)), whole = max(vSprite.zw - vSprite.xy, vec2(1e-7)), packQ = (vUv - vSprite.xy) / whole;
 float packFine = maxOf(max(abs(gradX), abs(gradY)) * sheet);
 bool photo = textureSize(normals, 0).x > 1 && packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
@@ -367,11 +368,12 @@ vec2 e = 1.25 / vec2(r.ext);
 vec2 slope = packSlope(r, hit, e) * D / span;
 packFlank = (netMade ? smoothstep(0.15, 1.1, length(slope)) : smoothstep(0.8, 2.2, length(slope))) * near;
 packN = normalize(vec3(-slope, 1.0));
+if (netMade) flankShift = slope / max(length(slope), 1e-4) * min(reliefDeep * D, 0.14) * packFlank;
 }
 }
-packQ = hit;
-ivec2 at, k = wornTexel(worn, ivec2(floor(hit * vec2(worn.size))), worn.size, at);
-uvP = (vec2(at + k) + clamp(fract(hit * vec2(worn.size)), 0.02, 0.98)) / sheet;
+packQ = hit + flankShift / span;
+ivec2 at, k = wornTexel(worn, ivec2(floor(packQ * vec2(worn.size))), worn.size, at);
+uvP = (vec2(at + k) + clamp(fract(packQ * vec2(worn.size)), 0.02, 0.98)) / sheet;
 }
 }
 }

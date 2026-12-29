@@ -36,6 +36,13 @@ uniform sampler2D blockAtlas;
 layout(r32ui) uniform readonly uimage2D carveDirImg;
 layout(rgba32ui) uniform readonly uimage2D carveSlotImg;
 layout(std430, binding = 0) buffer DepActs { uvec4 depHead[DEP_HEAD]; vec4 depA[]; };
+vec3 at64(ivec2 corner, int n, ivec2 p) {
+if (n < 64) return texelFetch(blockAtlas, corner + p * n / 64, 0).rgb;
+int need = findMSB(n) - 6, lod = min(need, textureQueryLevels(blockAtlas) - 1), many = 1 << (need - lod);
+vec3 sum = vec3(0.0);
+for (int k = 0; k < many * many; k++) sum += texelFetch(blockAtlas, (corner >> lod) + p * many + ivec2(k % many, k / many), lod).rgb;
+return sum / float(many * many);
+}
 void main() {
 int t = int(gl_WorkGroupID.z);
 ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -51,15 +58,13 @@ bool work = n >= 16;
 if (gl_LocalInvocationIndex == 0u && gl_WorkGroupID.xy == uvec2(0u)) depHead[t] = uvec4(work ? uint(slot) + 1u : 0u, 0u, 0u, 0u);
 if (!work) return;
 ivec2 corner = ivec2(int(s.x & 65535u), int(s.x >> 16));
-vec3 rgb = vec3(0.0);
-if (n >= 64) {
-int need = findMSB(n) - 6, lod = min(need, textureQueryLevels(blockAtlas) - 1), many = 1 << (need - lod);
-for (int k = 0; k < many * many; k++) rgb += texelFetch(blockAtlas, (corner >> lod) + p * many + ivec2(k % many, k / many), lod).rgb;
-rgb /= float(many * many);
-} else rgb = texelFetch(blockAtlas, corner + p * n / 64, 0).rgb;
+vec3 rgb = at64(corner, n, p);
+const float W[5] = float[5](0.0625, 0.25, 0.375, 0.25, 0.0625);
+float bright = 0.0;
+for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) bright += W[x + 2] * W[y + 2] * dot(at64(corner, n, (p + ivec2(x, y)) & 63), vec3(0.299, 0.587, 0.114));
 int at = t * DEP_STRIDE + DEP_IN + (p.y * 64 + p.x) * 2;
 depA[at] = vec4(rgb, 1.0);
-depA[at + 1] = vec4(clamp(log2(float(n) / 64.0), -2.0, 1.0), 0.0, 0.0, 0.0);
+depA[at + 1] = vec4(clamp(log2(float(n) / 64.0), -2.0, 1.0), bright, 0.0, 0.0);
 }
 #else
 layout(local_size_x = 1) in;

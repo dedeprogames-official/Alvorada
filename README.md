@@ -1,8 +1,8 @@
 # Alvorada
 
-> **Branch `depther`: Alvorada + Depther 1.0, experimental.** The shader runs our own neural network, which builds the relief of every block from its colour alone, with any resource pack or none. Menu: *AI (Depther)*. It needs Iris with compute shaders (tested: Iris 1.10.7, NVIDIA). The stable shader is on the [main branch](https://github.com/dedeprogames-official/Alvorada).
+> **Branch `depther`: Alvorada + Depther 1.0 Preview, experimental.** The shader runs our own neural network, which builds the relief of every block from its colour alone, with any resource pack or none. Menu: *AI (Depther)*. It needs Iris with compute shaders (tested: Iris 1.10.7, NVIDIA). The stable shader is on the [main branch](https://github.com/dedeprogames-official/Alvorada).
 >
-> **Ramo `depther`: Alvorada + Depther 1.0, experimental.** A shader roda uma rede neural nossa, que cria o relevo de cada bloco só a partir da cor, com qualquer pacote de texturas ou nenhum. Menu: *IA (Depther)*. A shader estável está no ramo principal.
+> **Ramo `depther`: Alvorada + Depther 1.0 Preview, experimental.** A shader roda uma rede neural nossa, que cria o relevo de cada bloco só a partir da cor, com qualquer pacote de texturas ou nenhum. Menu: *IA (Depther)*. A shader estável está no ramo principal.
 
 **A cinematic shader pack for Minecraft Java with Iris.** Written from scratch: no code and no textures from any other pack.
 

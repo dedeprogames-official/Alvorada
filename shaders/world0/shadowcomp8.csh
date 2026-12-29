@@ -74,6 +74,7 @@ layout(rgba32ui) coherent uniform uimage2D carveSlotImg;
 #define DEP_BATCH 2
 #define DEP_HEAD 4
 #define DEP_STRIDE 139264
+#define DEP_IN 0
 #define DEP_OUT 131072
 #ifdef CARVED
 layout(local_size_x = 16, local_size_y = 16) in;
@@ -88,7 +89,7 @@ const uint MAGIC = CARVE_MAGIC;
 const int G = 16;
 #ifdef DEPTHER_ON
 layout(std430, binding = 0) readonly buffer DepActs { uvec4 depHead[DEP_HEAD]; vec4 depA[]; };
-shared int sDepSum, sDepSq;
+shared int sDepH, sDepHH, sDepL, sDepLL, sDepG, sDepGG, sDepS, sDepSS;
 #endif
 shared float sL[256];
 shared float sB[256];
@@ -285,21 +286,62 @@ float most = carveRise(kind);
 ivec2 to = carveSlotAt(slot) * 64;
 if (byNet) {
 #ifdef DEPTHER_ON
-if (li == 0) { sDepSum = 0; sDepSq = 0; }
+if (li == 0) { sDepH = 0; sDepHH = 0; sDepL = 0; sDepLL = 0; sDepG = 0; sDepGG = 0; sDepS = 0; sDepSS = 0; }
 barrier();
-int base = job * DEP_STRIDE + DEP_OUT;
+int base = job * DEP_STRIDE + DEP_OUT, paint = job * DEP_STRIDE + DEP_IN;
+const float W[5] = float[5](0.0625, 0.25, 0.375, 0.25, 0.0625);
 for (int k = li; k < 4096; k += 256) {
-float h = clamp(depA[base + k * 2].x, -8.0, 8.0);
-sH[k] = h;
-atomicAdd(sDepSum, int(h * 256.0));
-atomicAdd(sDepSq, int(h * h * 256.0));
+ivec2 p = ivec2(k & 63, k >> 6);
+float low = 0.0;
+for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+ivec2 q = (p + ivec2(x, y)) & 63;
+low += W[x + 2] * W[y + 2] * clamp(depA[base + (q.y * 64 + q.x) * 2].x, -4.0, 4.0);
+}
+float h = clamp(depA[base + k * 2].x, -4.0, 4.0), g = depA[paint + k * 2 + 1].y;
+atomicAdd(sDepH, int(h * 4096.0));
+atomicAdd(sDepHH, int(h * h * 4096.0));
+atomicAdd(sDepL, int(low * 4096.0));
+atomicAdd(sDepLL, int(low * low * 4096.0));
+atomicAdd(sDepG, int(g * 4096.0));
+atomicAdd(sDepGG, int(g * g * 4096.0));
 }
 barrier();
 memoryBarrierShared();
-float mean = float(sDepSum) / (256.0 * 4096.0), spread = sqrt(max(float(sDepSq) / (256.0 * 4096.0) - mean * mean, 1e-4));
+const float ALL = 4096.0 * 4096.0;
+float mh = float(sDepH) / ALL, ml = float(sDepL) / ALL, mg = float(sDepG) / ALL;
+float vh = max(float(sDepHH) / ALL - mh * mh, 1e-6), vl = max(float(sDepLL) / ALL - ml * ml, 0.0);
+float alike = max(0.6 * sqrt(max(float(sDepGG) / ALL - mg * mg, 0.0)), 0.02);
 for (int k = li; k < 4096; k += 256) {
 ivec2 p = ivec2(k & 63, k >> 6);
-float deep = DEPTHER_DEPTH * clamp(0.5 - 0.35 * (sH[k] - mean) / max(spread, 0.1), 0.0, 1.0);
+float g = depA[paint + k * 2 + 1].y, sum = 0.0, weights = 0.0;
+for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
+ivec2 q = (p + ivec2(x, y)) & 63;
+int at = q.y * 64 + q.x;
+float d = (depA[paint + at * 2 + 1].y - g) / alike, w = exp(-float(x * x + y * y) / 12.5 - 0.5 * d * d);
+sum += w * clamp(depA[base + at * 2].x, -4.0, 4.0);
+weights += w;
+}
+#ifdef DEP_ABSOLUTE
+sH[k] = mix(sum / weights, clamp(depA[base + k * 2].x, -4.0, 4.0), 0.5);
+#else
+sH[k] = mix(sum / weights, clamp(depA[base + k * 2].x, -4.0, 4.0), 0.1);
+#endif
+atomicAdd(sDepS, int(sH[k] * 4096.0));
+atomicAdd(sDepSS, int(sH[k] * sH[k] * 4096.0));
+}
+barrier();
+memoryBarrierShared();
+float ms = float(sDepS) / ALL, spread = max(sqrt(vh), 0.05);
+float noisy = smoothstep(0.5, 0.62, clamp(1.0 - vl / vh, 0.0, 1.0));
+float amp = (kind == CARVE_SMOOTH ? 0.15 : 1.0) * smoothstep(0.02, 0.08, sqrt(vh));
+float scale = max(sqrt(max(float(sDepSS) / ALL - ms * ms, 0.0)), 0.6 * spread) * (1.0 + 1.2 * noisy);
+for (int k = li; k < 4096; k += 256) {
+ivec2 p = ivec2(k & 63, k >> 6);
+#ifdef DEP_ABSOLUTE
+float deep = DEPTHER_DEPTH * clamp(1.0 - sH[k], 0.0, 1.0);
+#else
+float deep = DEPTHER_DEPTH * amp * clamp(0.5 - 0.2 * noisy - 0.35 * (sH[k] - ms) / scale, 0.0, 1.0);
+#endif
 sH[k] = saturate(1.0 - 4.0 * deep);
 imageStore(carveImg, to + p, halves(sH[k]));
 atomicMax(sHigh, uint(ceil(sH[k] * 255.0)));
