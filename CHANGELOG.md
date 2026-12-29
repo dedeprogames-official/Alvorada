@@ -1,26 +1,24 @@
-# Alvorada 1.2.3 + Depther 1.0 Preview (experimental)
+# Alvorada 1.2.4
 
 ## English
 
-**Experimental build, apart from the main release.** Everything of 1.2.3, plus:
+**New: AI relief (Depther), experimental and off by default.** Our own neural network, worked out by the shader itself on the graphics card, makes the relief of every block texture from its colour alone, with any resource pack or the game's own textures. With it off, the shader is the 1.2.3.
 
-- **AI relief (Depther):** our own neural network, worked out by the shader itself, builds the relief of every block texture from its colour alone, with any resource pack or with the game's own textures. Menu: *AI (Depther)*, with a depth of up to 25 cm.
-- The relief it makes is lit by its own slopes, so joints catch light and shadow.
-- The frame round the block one looks at is hidden, as it floated over the deep relief (*AI (Depther) > Block Outline* brings it back).
-- Little grain: smooth stone and earth stay smooth, while joints and stones keep their depth. The walls of the grooves fold the paint over the edge instead of drawing it down in streaks.
-- It costs more: the first start takes longer, and new textures are worked out a few per frame, so a new place settles within seconds. Tested on an NVIDIA card only.
-- The network was trained only on CC0 materials (ambientCG and Poly Haven).
+- Turn it on in *AI (Depther)*. One button chooses the version and the model: 1.3 (the default), 1.2 or 1.1, each with model A (the full network) or model B (small and light, for weaker cards), and 1.0 Preview.
+- It makes the joints of bricks, planks and stone deep and keeps smooth things smooth; on 16-pixel textures the shader keeps Alvorada's own relief.
+- Where your resource pack brings its own maps, their shine and light are kept, and blocks it calls metal keep the pack's relief.
+- It costs a little speed, mostly while a new place is being worked out. It needs Iris. Tested on an NVIDIA card only.
+- The models are public at huggingface.co/DedeProGames/Depther.
 
 ## Português
 
-**Versão experimental, separada da principal.** Tudo da 1.2.3, mais:
+**Novo: relevo por IA (Depther), experimental e desligado por padrão.** A nossa rede neural, calculada pela própria shader na placa de vídeo, cria o relevo de cada textura de bloco só a partir da cor, com qualquer pacote ou com as texturas do jogo. Com ela desligada, a shader é a 1.2.3.
 
-- **Relevo por IA (Depther):** uma rede neural nossa, calculada pela própria shader, cria o relevo de cada textura de bloco só a partir da cor, com qualquer pacote de texturas ou com as do jogo. Menu: *IA (Depther)*, com até 25 cm de fundura.
-- O relevo criado por ela é iluminado pelas próprias inclinações, então os rejuntes pegam luz e sombra.
-- O quadro em volta do bloco que você olha fica escondido, porque flutuava sobre o relevo fundo (*IA (Depther) > Contorno do bloco* traz de volta).
-- Pouco grão: pedra lisa e terra ficam lisas, e os rejuntes e as pedras mantêm a fundura. As paredes das frestas dobram a pintura por cima da borda, sem riscos.
-- Custa mais: a primeira abertura demora mais, e as texturas novas são calculadas algumas por quadro, então um lugar novo se ajusta em segundos. Testada só em placa NVIDIA.
-- A rede foi treinada só com materiais CC0 (ambientCG e Poly Haven).
+- Ligue em *IA (Depther)*. Um botão escolhe a versão e o modelo: 1.3 (o padrão), 1.2 ou 1.1, cada uma com o modelo A (completo) ou o B (pequeno e leve, para placas mais fracas), e a 1.0 Preview.
+- Afunda os rejuntes de tijolos, tábuas e pedras e deixa liso o que é liso; nas texturas de 16 pixels a shader mantém o relevo próprio da Alvorada.
+- Onde o seu pacote de texturas traz os mapas dele, o brilho e a luz são do pacote, e os blocos que ele marca como metal ficam com o relevo dele.
+- Pesa um pouco, mais enquanto um lugar novo é calculado. Precisa do Iris. Testada só em placa NVIDIA.
+- Os modelos são públicos em huggingface.co/DedeProGames/Depther.
 
 # Alvorada 1.2.3
 

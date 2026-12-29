@@ -140,6 +140,33 @@ vec2 packSlope(Relief r, vec2 q, vec2 e) {
     return slope / (2.0 * e);
 }
 
+// What Depther says of a spot (shadowcomp_carve.glsl keeps it below the mips of the slot), smooth between the 64 points of a block
+struct NetSpot { float rough, metal, glow; vec2 n; };
+#if defined CARVED && defined CARVE_READER
+void netTexel(Relief r, ivec2 c, float w, inout NetSpot s) {
+    ivec2 at;
+    c = wornTexel(r.w, c, ivec2(64), at);
+    int slot = at == r.w.corner ? r.slot : carveOfNormals(textureSize(gtexture, 0), at, r.w.size.x);
+    if (slot < 0 || (slot != r.slot && ((texelFetch(carveSlotTex, carveSlotAt(slot), 0).y >> 22) & 1u) == 0u)) slot = r.slot;     // (only slots the network made)
+    vec4 v = texelFetch(carveHor, c + carveSlotAt(slot) * 64 + ivec2(0, 2048), 0);
+    float metal = step(0.501, v.r);
+    s.rough += w * clamp((v.r - 0.502 * metal) / 0.498, 0.0, 1.0);
+    s.metal += w * metal;
+    s.glow += w * v.g;
+    s.n += w * (v.ba * 2.0 - 1.0);
+}
+NetSpot netSpot(Relief r, vec2 q) {
+    NetSpot s = NetSpot(0.0, 0.0, 0.0, vec2(0.0));
+    vec2 p = q * 64.0 - 0.5, i = floor(p), f = p - i;
+    ivec2 c = ivec2(i);
+    netTexel(r, c, (1.0 - f.x) * (1.0 - f.y), s);
+    netTexel(r, c + ivec2(1, 0), f.x * (1.0 - f.y), s);
+    netTexel(r, c + ivec2(0, 1), (1.0 - f.x) * f.y, s);
+    netTexel(r, c + ivec2(1, 1), f.x * f.y, s);
+    return s;
+}
+#endif
+
 // One texel for four: which of them is drawn by lot, each as often as its share in the mixture. The memory of the picture finds the mean
 float packLot(Relief r, vec2 q, vec2 lot) { return packTexel(r, ivec2(floor(q * vec2(r.ext) - 0.5 + lot))); }
 

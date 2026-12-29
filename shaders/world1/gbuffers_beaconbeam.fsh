@@ -167,6 +167,11 @@ in vec3 vWorldPos;
 flat in int vMaterial;
 flat in float vLightLevel;
 in vec4 vTangent;
+#ifdef GB_PIECES
+vec4 gSprite;
+vec4 spriteIn() { return vSprite; }
+#define vSprite gSprite
+#endif
 #ifdef LABPBR
 uniform sampler2D normals;
 #endif
@@ -188,6 +193,14 @@ return 1.0;
 #endif
 }
 void main() {
+#ifdef GB_PIECES
+gSprite = spriteIn();
+{
+vec4 whole;
+ivec2 sizes = textureSize(normals, 0).x > 1 ? textureSize(normals, 0) : textureSize(gtexture, 0);
+if (carveHolds(sizes, gSprite, whole) >= 0) gSprite = whole;
+}
+#endif
 vec2 uvP = vUv;
 vec3 behind = vec3(0.0);
 int reliefShade = 0;
@@ -252,6 +265,10 @@ float packFine = maxOf(max(abs(gradX), abs(gradY)) * sheet);
 bool photo = textureSize(normals, 0).x > 1 && packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
 if (vMaterial == MAT_LAVA) photo = deepHere = false;
 bool netMade = false;
+#ifdef DEP_MATERIALS
+bool netSeen = false;
+NetSpot net = NetSpot(0.8, 0.0, 0.0, vec2(0.0));
+#endif
 #ifdef CARVED_FACES
 netMade = packMode == 2 && packSlot >= 0 && ((texelFetch(carveSlotTex, carveSlotAt(packSlot), 0).y >> 22) & 1u) == 1u;
 #endif
@@ -290,6 +307,9 @@ if (faceEnds(next, rel + first, pN, past.x > past.y ? pB * sign(slide.y) : pT * 
 }
 #endif
 behind = v * (reliefDeep * D * held / max(-dir.z, 0.01));
+#if defined DEP_MATERIALS && defined CARVED && defined CARVE_READER
+if (netMade) { net = netSpot(r, hit); netSeen = true; }
+#endif
 float seen = reliefDeep * D / pixel;
 if (seen > PACK_SEEN) {
 vec3 L = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);

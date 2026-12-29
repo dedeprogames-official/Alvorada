@@ -54,6 +54,10 @@ int carveKind(float id, int m) {
     if (m == MAT_SAND || m == MAT_SNOW || m == MAT_CLOTH || m == MAT_PAVED) return CARVE_LOOSE;
     if (m == MAT_ORE) return CARVE_ORE;
     if (m == MAT_DEFAULT) return CARVE_ROUGH;
+#if defined DEPTHER && defined IRIS_FEATURE_SSBO && defined LABPBR && defined PARALLAX
+    // (with the AI: magma's cracks have a depth. Lamps, furnaces and ice were tried and left alone: their pieces came out crooked, a pipe grew on the blast furnace)
+    if (m == MAT_MAGMA) return CARVE_SMOOTH;
+#endif
     return CARVE_NONE;
 }
 // (one picture can be worn by blocks of two kinds, and right after another shader pack was chosen every block still carries the number it had there: the hand that knows
@@ -160,6 +164,22 @@ int carveOfNormals(ivec2 atlas, ivec2 corner, int n) {
     float top;
     return carveBook(atlas, corner, n, slot, top) == 2 ? slot : -1;
 }
+// The slot of Depther's whose picture holds this part of the atlas (a whole face, or a piece of one: a slab, a stair, a fence), and where that picture lies; -1: none
+int carveHolds(ivec2 atlas, vec4 sprite, out vec4 whole) {
+    whole = sprite;
+    vec2 size = vec2(atlas), lo = sprite.xy * size, hi = sprite.zw * size;
+    ivec2 cell = ivec2(0.5 * (lo + hi)) >> carveShift(atlas);
+    if (any(greaterThanEqual(cell, ivec2(CARVE_DIR)))) return -1;
+    uint e = texelFetch(carveDirTex, cell, 0).r;
+    if (e == 0u || e > uint(CARVE_SLOTS)) return -1;
+    uvec4 s = texelFetch(carveSlotTex, carveSlotAt(int(e) - 1), 0);
+    vec2 corner = vec2(s.x & 65535u, s.x >> 16);
+    float n = float(carveSize(s));
+    if ((s.z & 255u) == 0u || carveMode(s) != 2u || ((s.y >> 22) & 1u) == 0u || any(lessThan(lo, corner - 0.6)) || any(greaterThan(hi, corner + n + 0.6))) return -1;
+    whole = vec4(corner, corner + n) / size.xyxy;
+    return int(e) - 1;
+}
+
 // The carving of the picture that a face wears. at: xy the corner of its slot in the sheet, z how deep (blocks), w > 0: there is one (1 + the hand).
 // rect: where the whole picture lies in the atlas
 void carveFind(ivec2 atlas, vec4 sprite, out vec4 at, out vec4 rect) {

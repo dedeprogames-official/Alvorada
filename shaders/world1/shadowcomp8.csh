@@ -68,28 +68,80 @@ layout(r32ui) coherent uniform uimage2D carveDirImg;
 layout(rgba32ui) coherent uniform uimage2D carveSlotImg;
 #endif
 #endif
+#include "/lib/settings.glsl"
 #if defined DEPTHER && defined IRIS_FEATURE_SSBO && defined LABPBR && defined PARALLAX
 #define DEPTHER_ON
 #endif
 #define DEP_BATCH 2
-#define DEP_HEAD 4
+#define DEP_HEAD 26
+#if DEPTHER_MODEL == 16
+#define DEP_ABSOLUTE
+#define DEP_MATERIALS
+#define DEP_CALM_GRAIN
+#define DEP_GROOVES
+#define DEP_STRIDE 49152
+#define DEP_IN 0
+#define DEP_OUT 40960
+#elif DEPTHER_MODEL == 13
+#define DEP_ABSOLUTE
+#define DEP_MATERIALS
+#define DEP_CALM_GRAIN
 #define DEP_STRIDE 139264
 #define DEP_IN 0
 #define DEP_OUT 131072
+#elif DEPTHER_MODEL == 14
+#define DEP_ABSOLUTE
+#define DEP_MATERIALS
+#define DEP_CALM_GRAIN
+#define DEP_STRIDE 49152
+#define DEP_IN 0
+#define DEP_OUT 40960
+#elif DEPTHER_MODEL == 11
+#define DEP_ABSOLUTE
+#define DEP_MATERIALS
+#define DEP_STRIDE 139264
+#define DEP_IN 0
+#define DEP_OUT 131072
+#elif DEPTHER_MODEL == 12
+#define DEP_ABSOLUTE
+#define DEP_MATERIALS
+#define DEP_STRIDE 49152
+#define DEP_IN 0
+#define DEP_OUT 40960
+#elif DEPTHER_MODEL == 10
+#define DEP_STRIDE 139264
+#define DEP_IN 0
+#define DEP_OUT 131072
+#else
+#define DEP_ABSOLUTE
+#define DEP_MATERIALS
+#define DEP_CALM_GRAIN
+#define DEP_GROOVES
+#define DEP_STRIDE 139264
+#define DEP_IN 0
+#define DEP_OUT 131072
+#endif
 #ifdef CARVED
 layout(local_size_x = 16, local_size_y = 16) in;
 const ivec3 workGroups = ivec3(16, 1, 1);
 uniform sampler2D blockAtlas;
 uniform sampler2D blockNormals;
+#if defined DEPTHER_ON && defined DEPTHER_PACK_METAL
+uniform sampler2D blockSpecular;
+#endif
 layout(rg8) uniform writeonly image2D carveImg;
 layout(rgba8) uniform writeonly image2D carveHorImg;
 layout(r32ui) uniform uimage2D carveDirImg;
 layout(rgba32ui) uniform uimage2D carveSlotImg;
 const uint MAGIC = CARVE_MAGIC;
 const int G = 16;
+shared uint sDeepest;
+shared uint sPackMetal;
 #ifdef DEPTHER_ON
 layout(std430, binding = 0) readonly buffer DepActs { uvec4 depHead[DEP_HEAD]; vec4 depA[]; };
 shared int sDepH, sDepHH, sDepL, sDepLL, sDepG, sDepGG, sDepS, sDepSS;
+shared int sDepC, sDepCC;
+shared uint sMetal;
 #endif
 shared float sL[256];
 shared float sB[256];
@@ -181,6 +233,22 @@ vec2 mid = (vec2(cell) + 0.5) * float(1 << shift);
 if (all(greaterThanEqual(mid, vec2(corner))) && all(lessThan(mid, vec2(corner + n)))) imageStore(carveDirImg, cell, uvec4(uint(slot) + 1u));
 }
 }
+#if defined DEPTHER_ON && defined DEP_GROOVES
+float netCm(int base, ivec2 q) { q &= 63; return clamp(1.0 - clamp(depA[base + (q.y * 64 + q.x) * 2].x, -4.0, 4.0), 0.0, 1.0) * 16.0; }
+float acrossLine(int base, ivec2 q, ivec2 side) { float c = netCm(base, q); return max(0.0, min(c - netCm(base, q + side), c - netCm(base, q - side))); }
+float grooveAt(int base, ivec2 p) {
+float best = 0.0;
+for (int axis = 0; axis < 2; axis++) {
+ivec2 side = axis == 0 ? ivec2(0, 2) : ivec2(2, 0), run = axis == 0 ? ivec2(1, 0) : ivec2(0, 1);
+float here = acrossLine(base, p, side);
+if (here <= 0.0) continue;
+float along = 0.0;
+for (int d = -6; d <= 6; d++) along += acrossLine(base, p + run * d, side);
+best = max(best, here * smoothstep(0.12, 0.30, along / 13.0));
+}
+return min(best * 2.5, 2.0);
+}
+#endif
 void main() {
 int li = int(gl_LocalInvocationIndex), job = int(gl_WorkGroupID.x);
 ivec2 older = ivec2(1 + (frameCounter & 1), CARVE_DIR), newer = ivec2(1 + ((frameCounter + 1) & 1), CARVE_DIR);
@@ -204,7 +272,8 @@ if (li == 0) imageStore(carveDirImg, ivec2(4 + job, CARVE_DIR), uvec4(age));
 return;
 }
 #ifdef DEPTHER_ON
-const uint TAKE = uint(DEP_BATCH);
+uint TAKE = 0u;
+for (int t = 0; t < DEP_BATCH; t++) if (depHead[t].w == done + uint(t) + 1u) TAKE = uint(t) + 1u;
 #else
 const uint TAKE = 16u;
 #endif
@@ -221,7 +290,7 @@ ivec2 corner = ivec2(int(s.x & 65535u), int(s.x >> 16));
 int n = carveSize(s), kind = carveHand(s);
 if (n < 16) return;
 int need = findMSB(n) - 4, lod = min(need, textureQueryLevels(blockAtlas) - 1), many = 1 << (need - lod);
-if (li == 0) { sTilt = 0u; sLow = 255u; sHigh = 0u; sNearHash = 0u; sMine = 0u; sHash = 0u; sSum = 0u; sSum2 = 0u; sCoh = 0u; sJoint = 0u; sRimR = 0u; sRimG = 0u; sRimB = 0u; }
+if (li == 0) { sPackMetal = 0u; sTilt = 0u; sLow = 255u; sHigh = 0u; sNearHash = 0u; sMine = 0u; sHash = 0u; sSum = 0u; sSum2 = 0u; sCoh = 0u; sJoint = 0u; sRimR = 0u; sRimG = 0u; sRimB = 0u; }
 if (li < 96) sHist[li] = 0u;
 barrier();
 ivec2 t = ivec2(li & 15, li >> 4);
@@ -239,6 +308,10 @@ if (t.x == 0 || t.y == 0 || t.x == 15 || t.y == 15) { atomicAdd(sRimR, uint(c.r 
 bool maps = textureSize(blockNormals, 0) == textureSize(blockAtlas, 0);
 #ifndef LABPBR
 maps = false;
+#endif
+#if defined DEPTHER_ON && defined DEPTHER_PACK_METAL
+if (textureSize(blockSpecular, 0) == textureSize(blockAtlas, 0))
+for (int k = 0; k < 4; k++) if (texelFetch(blockSpecular, corner + (t * 2 + ivec2(k & 1, k >> 1)) * n / 32 + n / 64, 0).g > 0.849) atomicAdd(sPackMetal, 1u);
 #endif
 if (maps) for (int k = 0; k < 4; k++) {
 vec4 m = texelFetch(blockNormals, corner + (t * 2 + ivec2(k & 1, k >> 1)) * n / 32 + n / 64, 0);
@@ -268,7 +341,14 @@ barrier();
 int mode = !maps ? 0 : (sHigh > 1u && sHigh - sLow > 1u ? 1 : (sTilt > 3000u ? 2 : 0));
 bool byNet = false;
 #if defined DEPTHER_ON && defined PARALLAX
-byNet = fresh && job < DEP_BATCH && depHead[job].x == uint(slot) + 1u;
+byNet = fresh && job < DEP_BATCH && depHead[job].x == uint(slot) + 1u && depHead[job].y == s.x && depHead[job].z == uint(n)
+&& depHead[4 + job].x == uint(slot) + 1u;
+#ifdef DEPTHER_HAND16
+byNet = byNet && n > 16;
+#endif
+#ifdef DEPTHER_PACK_METAL
+byNet = byNet && !(maps && sPackMetal > 512u);
+#endif
 if (byNet) mode = 2;
 #endif
 #ifndef PARALLAX
@@ -286,7 +366,7 @@ float most = carveRise(kind);
 ivec2 to = carveSlotAt(slot) * 64;
 if (byNet) {
 #ifdef DEPTHER_ON
-if (li == 0) { sDepH = 0; sDepHH = 0; sDepL = 0; sDepLL = 0; sDepG = 0; sDepGG = 0; sDepS = 0; sDepSS = 0; }
+if (li == 0) { sDepH = 0; sDepHH = 0; sDepL = 0; sDepLL = 0; sDepG = 0; sDepGG = 0; sDepS = 0; sDepSS = 0; sDepC = 0; sDepCC = 0; sDeepest = 255u; sMetal = 0u; }
 barrier();
 int base = job * DEP_STRIDE + DEP_OUT, paint = job * DEP_STRIDE + DEP_IN;
 const float W[5] = float[5](0.0625, 0.25, 0.375, 0.25, 0.0625);
@@ -299,6 +379,7 @@ low += W[x + 2] * W[y + 2] * clamp(depA[base + (q.y * 64 + q.x) * 2].x, -4.0, 4.
 }
 float h = clamp(depA[base + k * 2].x, -4.0, 4.0), g = depA[paint + k * 2 + 1].y;
 atomicAdd(sDepH, int(h * 4096.0));
+if (depA[base + k * 2 + 1].y > 0.5) atomicAdd(sMetal, 1u);
 atomicAdd(sDepHH, int(h * h * 4096.0));
 atomicAdd(sDepL, int(low * 4096.0));
 atomicAdd(sDepLL, int(low * low * 4096.0));
@@ -328,6 +409,11 @@ sH[k] = mix(sum / weights, clamp(depA[base + k * 2].x, -4.0, 4.0), 0.1);
 #endif
 atomicAdd(sDepS, int(sH[k] * 4096.0));
 atomicAdd(sDepSS, int(sH[k] * sH[k] * 4096.0));
+#ifdef DEP_ABSOLUTE
+float cm = clamp(1.0 - sH[k], 0.0, 1.0) * 16.0;
+atomicAdd(sDepC, int(cm * 1024.0 + 0.5));
+atomicAdd(sDepCC, int(cm * cm * 64.0 + 0.5));
+#endif
 }
 barrier();
 memoryBarrierShared();
@@ -338,13 +424,30 @@ float scale = max(sqrt(max(float(sDepSS) / ALL - ms * ms, 0.0)), 0.6 * spread) *
 for (int k = li; k < 4096; k += 256) {
 ivec2 p = ivec2(k & 63, k >> 6);
 #ifdef DEP_ABSOLUTE
-float deep = DEPTHER_DEPTH * clamp(1.0 - sH[k], 0.0, 1.0);
+float mc = float(sDepC) / (1024.0 * 4096.0), sdc = sqrt(max(float(sDepCC) / (64.0 * 4096.0) - mc * mc, 0.0));
+float reach = 4.0 * sdc;
+#if defined DEP_CALM_GRAIN && defined DEPTHER_CALM
+float stretched = smoothstep(0.4, 1.8, reach) * pow(clamp(reach / 16.0, 0.0, 1.0), 0.35);
+#else
+float stretched = clamp((reach - 0.2) / 0.5, 0.0, 1.0) * pow(clamp(reach / 16.0, 0.0, 1.0), 0.35);
+#endif
+float down = clamp((clamp(1.0 - sH[k], 0.0, 1.0) * 16.0 - (mc - sdc)) / (3.0 * sdc + 0.05), 0.0, 1.0);
+float deep = DEPTHER_DEPTH * stretched * down;
+#ifdef DEP_GROOVES
+deep = max(deep, DEPTHER_DEPTH / 0.09 * grooveAt(base, p) / 100.0);
+#endif
 #else
 float deep = DEPTHER_DEPTH * amp * clamp(0.5 - 0.2 * noisy - 0.35 * (sH[k] - ms) / scale, 0.0, 1.0);
 #endif
 sH[k] = saturate(1.0 - 4.0 * deep);
 imageStore(carveImg, to + p, halves(sH[k]));
 atomicMax(sHigh, uint(ceil(sH[k] * 255.0)));
+atomicMin(sDeepest, uint(floor(sH[k] * 255.0)));
+#ifdef DEP_MATERIALS
+vec4 one = depA[base + k * 2], two = depA[base + k * 2 + 1];
+imageStore(carveHorImg, to + p + ivec2(0, 2048), vec4(clamp(one.w, 0.0, 1.0) * 0.498 + (two.y > 0.5 && sMetal >= 1024u ? 0.502 : 0.0),
+clamp(two.z, 0.0, 1.0), clamp(one.y, -1.0, 1.0) * 0.5 + 0.5, clamp(one.z, -1.0, 1.0) * 0.5 + 0.5));
+#endif
 }
 #endif
 } else for (int k = li; k < 4096; k += 256) {
@@ -366,7 +469,8 @@ for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) q += sH[(t.y * 4 + y) * 
 imageStore(carveHorImg, to + ivec2(32, 0) + t, halves(q / 16.0));
 }
 if (fresh) enter(li, corner, n, slot);
-if (li == 0) imageStore(carveSlotImg, carveSlotAt(slot), uvec4(s.x, (s.y & ~(7u << 20)) | uint(mode) << 20 | (byNet ? 1u << 22 : 0u), (s.z & ~255u) | clamp(sHigh, 1u, 255u), hash));
+memoryBarrierShared();
+if (li == 0) imageStore(carveSlotImg, carveSlotAt(slot), uvec4(s.x, (s.y & ~((7u << 20) | (255u << 23))) | uint(mode) << 20 | (byNet ? (1u << 22) | (sDeepest << 23) : 0u), (s.z & ~255u) | clamp(sHigh, 1u, 255u), hash));
 return;
 }
 float mean = float(sSum) / (1023.0 * 256.0), sd = sqrt(max(float(sSum2) / (1023.0 * 256.0) - mean * mean, 0.0));

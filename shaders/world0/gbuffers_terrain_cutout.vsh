@@ -228,6 +228,7 @@ return mix(mix(vec2(g.w, b.w), vec2(g.z, b.z), f.x), mix(vec2(g.x, b.x), vec2(g.
 #define MAT_FIRE 20
 #define MAT_TORCH 21
 #define MAT_SOUL 24
+#define MAT_MAGMA 26
 #define MAT_PAVED 33
 #define MAT_METAL 40
 #define MAT_GEM 41
@@ -533,6 +534,9 @@ if (m == MAT_POLISHED || m == MAT_METAL || m == MAT_GEM) return CARVE_SMOOTH;
 if (m == MAT_SAND || m == MAT_SNOW || m == MAT_CLOTH || m == MAT_PAVED) return CARVE_LOOSE;
 if (m == MAT_ORE) return CARVE_ORE;
 if (m == MAT_DEFAULT) return CARVE_ROUGH;
+#if defined DEPTHER && defined IRIS_FEATURE_SSBO && defined LABPBR && defined PARALLAX
+if (m == MAT_MAGMA) return CARVE_SMOOTH;
+#endif
 return CARVE_NONE;
 }
 int carveRank(int k) { return k == CARVE_RUBBLE || k == CARVE_BRICK || k == CARVE_BARK || k == CARVE_ORE ? 2 : (k == CARVE_ROUGH ? 0 : 1); }
@@ -696,6 +700,32 @@ sLook = uvec4(packUnorm4x8(vColor), packUnorm2x16(vLight), packDir(vNormal), pac
 sWhat = uvec4(uint(sKind) | uint(vMaterial) << 8 | uint(max(vLightLevel * 15.0 + 1.5, 0.5)) << 16, uint(raw.x) | uint(raw.y) << 8 | uint(raw.z) << 16, packDir(sMove / unit), floatBitsToUint(unit));
 }
 #define main corner
+#ifdef GB_PIECES
+vec4 wholeSprite(vec2 atlas) {
+vec2 ext = (vSprite.zw - vSprite.xy) * atlas;
+vec3 l = 0.5 - at_midBlock.xyz / 64.0, N = gl_Normal;
+if (abs(ext.x - ext.y) < 0.6) {
+vec2 e = abs(N.y) > 0.5 ? l.xz : (abs(N.z) > 0.5 ? l.xy : l.zy);
+return all(lessThan(abs(e - round(e)), vec2(0.02))) ? vSprite : vec4(0.0);
+}
+float n = max(ext.x, ext.y);
+vec2 st;
+if (N.y > 0.5) st = l.xz;
+else if (N.y < -0.5) st = vec2(l.x, 1.0 - l.z);
+else if (N.z > 0.5) st = vec2(l.x, 1.0 - l.y);
+else if (N.z < -0.5) st = vec2(1.0 - l.x, 1.0 - l.y);
+else if (N.x > 0.5) st = vec2(1.0 - l.z, 1.0 - l.y);
+else if (N.x < -0.5) st = vec2(l.z, 1.0 - l.y);
+else return vSprite;
+vec2 corner = vUv * atlas - st * n;
+if (ext.x > ext.y) corner.x = vSprite.x * atlas.x; else corner.y = vSprite.y * atlas.y;
+corner = floor(corner + 0.5);
+int k = int(n + 0.5);
+if (k < 16 || (k & (k - 1)) != 0 || any(lessThan(vSprite.xy * atlas, corner - 0.6)) || any(greaterThan(vSprite.zw * atlas, corner + n + 0.6))
+|| any(greaterThan(mod(corner + 0.5, n), vec2(1.0)))) return vSprite;
+return vec4(corner, corner + n) / atlas.xyxy;
+}
+#endif
 void main() {
 initGlobals();
 vUv = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
@@ -748,7 +778,11 @@ entry = wearWrite((gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz, at_midBloc
 (vMaterial + int(mc_Entity.x + 0.5) * 5) * 2 + (minOf(gl_Color.rgb) < 0.98 ? 1 : 0), block, side);
 #endif
 #ifdef CARVED_FACES
+#ifdef GB_PIECES
+carveAsk(textureSize(gtexture, 0), wholeSprite(vec2(textureSize(gtexture, 0))), carveKind(mc_Entity.x, vMaterial), entry, block, side);
+#else
 carveAsk(textureSize(gtexture, 0), vSprite, carveKind(mc_Entity.x, vMaterial), entry, block, side);
+#endif
 #endif
 }
 #endif

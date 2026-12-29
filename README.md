@@ -1,9 +1,5 @@
 # Alvorada
 
-> **Branch `depther`: Alvorada + Depther 1.0 Preview, experimental.** The shader runs our own neural network, which builds the relief of every block from its colour alone, with any resource pack or none. Menu: *AI (Depther)*. It needs Iris with compute shaders (tested: Iris 1.10.7, NVIDIA). The stable shader is on the [main branch](https://github.com/dedeprogames-official/Alvorada).
->
-> **Ramo `depther`: Alvorada + Depther 1.0 Preview, experimental.** A shader roda uma rede neural nossa, que cria o relevo de cada bloco só a partir da cor, com qualquer pacote de texturas ou nenhum. Menu: *IA (Depther)*. A shader estável está no ramo principal.
-
 **A cinematic shader pack for Minecraft Java with Iris.** Written from scratch: no code and no textures from any other pack.
 
 **[Download](https://github.com/dedeprogames-official/Alvorada/releases/latest)** · [What's new](CHANGELOG.md) · [Video](https://youtube.com/shorts/XpSy61LFba8) · [Português](#português)
@@ -57,6 +53,8 @@ All pictures were taken in the game. The lake in the snow, the chapel, the aquar
   and block light in the colour of every lamp (read from its texture, so mods work too), with a glow in the air that walls cut off.
 - **Nature**: real blades of grass, twigs with leaves, wheat with ears, flowers and ferns that move with the wind, leaves that fall in the colour of their tree, fireflies.
 - **Surfaces**: relief out of flat vanilla textures, full LabPBR with parallax and relief shadows, lava that stays liquid and swells.
+- **AI relief** (experimental, off by default): *Depther*, a neural network of our own that the shader runs on the graphics card, makes the
+  relief of every block texture from its colour alone. Turn it on in *AI (Depther)*. [The models](https://huggingface.co/DedeProGames/Depther) are public.
 - **Seasons** (optional, off by default): trees in flames in autumn, and a real winter with snow on the ground, the roofs and the branches.
 - **Other worlds**: a Nether full of smoke, embers and trembling air; an End in the middle of a cosmos, with a black hole whose light hangs in the dust round the island.
 - **Camera**: exposure that works like an eye, a film-like tone, night vision that loses colour, depth of field with a seven-blade aperture,
@@ -114,6 +112,8 @@ Se você é sensível a luzes piscando, desligue *Chuva, neve e temporal > Relâ
   e luz de bloco na cor de cada lâmpada (lida da textura, então funciona com mods), com halo no ar que as paredes cortam.
 - **Natureza**: lâminas de grama de verdade, galhos com folhas, trigo com espigas, flores e samambaias que se mexem com o vento, folhas que caem na cor da árvore, vaga-lumes.
 - **Superfícies**: relevo a partir das texturas normais do jogo, LabPBR completo com parallax e sombras no relevo, lava sempre líquida que se ondula.
+- **Relevo por IA** (experimental, desligado de fábrica): a *Depther*, uma rede neural nossa que a shader roda na placa de vídeo, cria o
+  relevo de cada textura de bloco só a partir da cor. Ligue em *IA (Depther)*. [Os modelos](https://huggingface.co/DedeProGames/Depther) são públicos.
 - **Estações do ano** (opcional, desligado de fábrica): árvores em chamas no outono e um inverno de verdade, com neve no chão, nos telhados e nos galhos.
 - **Outros mundos**: um Nether cheio de fumaça, brasas e ar tremendo; um End no meio do cosmos, com um buraco negro cuja luz fica no pó em volta da ilha.
 - **Câmera**: exposição que funciona como o olho, tom de filme, visão noturna que perde a cor, desfoque de lente com diafragma de sete lâminas,

@@ -1,7 +1,7 @@
 #version 430 compatibility
 #define STAGE_COMPUTE
-#define PROGRAM_SHADOWCOMP7_A
-#define WORLD_END
+#define PROGRAM_SHADOWCOMP9_A
+#define WORLD_OVERWORLD
 #include "/lib/settings.glsl"
 const ivec3 workGroups = ivec3(8, 8, 2);
 #include "/lib/settings.glsl"
@@ -24,12 +24,33 @@ layout(r32ui) coherent uniform uimage2D carveDirImg;
 layout(rgba32ui) coherent uniform uimage2D carveSlotImg;
 #endif
 #endif
+#include "/lib/settings.glsl"
 #if defined DEPTHER && defined IRIS_FEATURE_SSBO && defined LABPBR && defined PARALLAX
 #define DEPTHER_ON
 #endif
-#define DEP_HEAD 4
+#define DEP_HEAD 26
+#if DEPTHER_MODEL == 16
+#define DEP_STRIDE 49152
+#define DEP_IN 0
+#elif DEPTHER_MODEL == 13
 #define DEP_STRIDE 139264
 #define DEP_IN 0
+#elif DEPTHER_MODEL == 14
+#define DEP_STRIDE 49152
+#define DEP_IN 0
+#elif DEPTHER_MODEL == 11
+#define DEP_STRIDE 139264
+#define DEP_IN 0
+#elif DEPTHER_MODEL == 12
+#define DEP_STRIDE 49152
+#define DEP_IN 0
+#elif DEPTHER_MODEL == 10
+#define DEP_STRIDE 139264
+#define DEP_IN 0
+#else
+#define DEP_STRIDE 139264
+#define DEP_IN 0
+#endif
 #if defined CARVED && defined DEPTHER_ON
 layout(local_size_x = 8, local_size_y = 8) in;
 uniform sampler2D blockAtlas;
@@ -48,14 +69,19 @@ int t = int(gl_WorkGroupID.z);
 ivec2 p = ivec2(gl_GlobalInvocationID.xy);
 uint total = imageLoad(carveDirImg, ivec2(0, CARVE_DIR)).r;
 uint age = imageLoad(carveDirImg, ivec2(3, CARVE_DIR)).r;
-uint done = imageLoad(carveDirImg, ivec2(1 + (frameCounter & 1), CARVE_DIR)).r;
+uint done = imageLoad(carveDirImg, ivec2(1 + ((frameCounter + 1) & 1), CARVE_DIR)).r;
 bool open_ = (age & 0xFFFF0000u) == CARVE_MAGIC && total <= uint(CARVE_SLOTS) && imageLoad(carveDirImg, ivec2(4 + t, CARVE_DIR)).r == age;
 int slot = int(done) + t;
 uvec4 s = uvec4(0u);
 if (open_ && slot < int(total)) s = imageLoad(carveSlotImg, carveSlotAt(slot));
 int n = carveSize(s);
 bool work = n >= 16;
-if (gl_LocalInvocationIndex == 0u && gl_WorkGroupID.xy == uvec2(0u)) depHead[t] = uvec4(work ? uint(slot) + 1u : 0u, 0u, 0u, 0u);
+#ifdef DEPTHER_HAND16
+work = n > 16;
+#endif
+if (gl_LocalInvocationIndex == 0u && gl_WorkGroupID.xy == uvec2(0u))
+depHead[t] = uvec4(work ? uint(slot) + 1u : 0u, s.x, uint(n), open_ && slot < int(total) ? uint(slot) + 1u : 0u);
+if (gl_LocalInvocationIndex == 0u && gl_WorkGroupID.xy == uvec2(0u)) depHead[4 + t] = uvec4(0u);
 if (!work) return;
 ivec2 corner = ivec2(int(s.x & 65535u), int(s.x >> 16));
 vec3 rgb = at64(corner, n, p);

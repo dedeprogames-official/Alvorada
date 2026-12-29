@@ -168,9 +168,33 @@
 #define PARALLAX_DEPTH 0.25 // [0.05 0.08 0.1 0.12 0.15 0.2 0.25 0.3 0.4 0.5]
 #define PACK_EDGES
 #define RELIEF
-// IA: Depther, our own neural network, worked out by the shader itself: it makes the relief of every block texture
-#define DEPTHER
-#define DEPTHER_DEPTH 0.16 // [0.06 0.09 0.12 0.16 0.2 0.25]
+// IA: Depther, our own neural network, worked out by the shader itself: it makes the relief of every block texture (experimental, off by default)
+//#define DEPTHER
+// Depther: version and model, chosen in the menu (written by depther/instala.py)
+#define DEPTHER_PICK 130 // [130 131 120 121 110 111 100]
+#if DEPTHER_PICK == 130
+    #define DEPTHER_MODEL 15
+#elif DEPTHER_PICK == 131
+    #define DEPTHER_MODEL 16
+#elif DEPTHER_PICK == 120
+    #define DEPTHER_MODEL 13
+#elif DEPTHER_PICK == 121
+    #define DEPTHER_MODEL 14
+#elif DEPTHER_PICK == 110
+    #define DEPTHER_MODEL 11
+#elif DEPTHER_PICK == 111
+    #define DEPTHER_MODEL 12
+#elif DEPTHER_PICK == 100
+    #define DEPTHER_MODEL 10
+#else
+    #define DEPTHER_MODEL 15
+#endif
+// /Depther choice
+#define DEPTHER_DEPTH 0.09 // [0.06 0.09 0.12 0.16 0.2 0.25]
+#define DEPTHER_CALM                   // 1.2: what has hardly any relief (polished stone, boards) stays flat
+#define DEPTHER_PACK_METAL      // metal blocks keep the pack's own relief
+#define DEPTHER_HAND16                 // textures of 16: the relief is Alvorada's own hand, which keeps boards and bricks square
+//#define DEPTHER_PACK_DETAIL          // with a PBR pack: its own fine grain and shine on top of the AI's shape
 //#define DEPTHER_OUTLINE              // the frame round the block one looks at (it floats over the deep relief)
 #define RELIEF_STRENGTH 1.0 // [0.25 0.5 0.75 1.0 1.25 1.5 2.0]
 #define CONTACT_SHADOWS
@@ -203,6 +227,10 @@
 #ifdef PARALLAX
 #endif
 #ifdef DEPTHER
+#endif
+#ifdef DEPTHER_PACK_DETAIL
+#endif
+#ifdef DEPTHER_CALM
 #endif
 #ifdef DEPTHER_OUTLINE
 #endif

@@ -164,6 +164,7 @@ g.emission = matEmission(g.material, srgb, lightLevel);
 if (g.material == MAT_GEM) g.f0 = max(g.f0, 0.22);
 if (molten >= 0.0) g.emission = 0.05 + 0.44 * molten * sqrt(molten);
 }
+uniform sampler2D gtexture;
 uniform sampler2D colortex4;
 const vec4 REGION_STATE = vec4(288.0, 512.0, 32.0, 32.0);
 #ifndef SKY_GLOW_G
@@ -186,6 +187,14 @@ in vec3 vWorldPos;
 flat in int vMaterial;
 flat in float vLightLevel;
 in vec4 vTangent;
+#ifdef GB_PIECES
+vec4 gSprite;
+vec4 spriteIn() { return vSprite; }
+#define vSprite gSprite
+#endif
+#ifdef LABPBR
+uniform sampler2D normals;
+#endif
 uniform float alphaTestRef;
 #if defined GB_ALBEDO_ONLY
 /* RENDERTARGETS: 2 */
@@ -198,6 +207,14 @@ layout(location = 2) out vec4 out3;
 layout(location = 3) out vec4 out0;
 #endif
 void main() {
+#ifdef GB_PIECES
+gSprite = spriteIn();
+{
+vec4 whole;
+ivec2 sizes = textureSize(normals, 0).x > 1 ? textureSize(normals, 0) : textureSize(gtexture, 0);
+if (carveHolds(sizes, gSprite, whole) >= 0) gSprite = whole;
+}
+#endif
 vec4 tex = vec4(1.0);
 #ifdef GB_ALBEDO_ONLY
 vec3 charm = tex.rgb * vColor.rgb * tex.a;
@@ -213,7 +230,7 @@ float burning = -1.0;
 float molten = -1.0;
 if (col.a < max(alphaTestRef, 0.004)) discard;
 if (col.a < 0.97 && col.a < blueNoise(gl_FragCoord.xy).g) discard;
-#if defined DEPTHER && defined PARALLAX && !defined DEPTHER_OUTLINE && defined MC_RENDER_STAGE_OUTLINE
+#if defined DEPTHER && defined IRIS_FEATURE_SSBO && defined LABPBR && defined PARALLAX && !defined DEPTHER_OUTLINE && defined MC_RENDER_STAGE_OUTLINE
 if (renderStage == MC_RENDER_STAGE_OUTLINE) discard;
 #endif
 #ifdef MC_RENDER_STAGE_OUTLINE

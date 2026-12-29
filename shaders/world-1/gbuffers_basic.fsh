@@ -144,6 +144,7 @@ g.f0 = sp.y;
 g.emission = matEmission(g.material, srgb, lightLevel);
 if (molten >= 0.0) g.emission = 0.05 + 0.44 * molten * sqrt(molten);
 }
+uniform sampler2D gtexture;
 in vec2 vUv;
 in vec2 vLight;
 in vec4 vColor;
@@ -152,6 +153,14 @@ in vec3 vWorldPos;
 flat in int vMaterial;
 flat in float vLightLevel;
 in vec4 vTangent;
+#ifdef GB_PIECES
+vec4 gSprite;
+vec4 spriteIn() { return vSprite; }
+#define vSprite gSprite
+#endif
+#ifdef LABPBR
+uniform sampler2D normals;
+#endif
 uniform float alphaTestRef;
 #if defined GB_ALBEDO_ONLY
 /* RENDERTARGETS: 2 */
@@ -163,6 +172,14 @@ layout(location = 1) out vec4 out2;
 layout(location = 2) out vec4 out3;
 #endif
 void main() {
+#ifdef GB_PIECES
+gSprite = spriteIn();
+{
+vec4 whole;
+ivec2 sizes = textureSize(normals, 0).x > 1 ? textureSize(normals, 0) : textureSize(gtexture, 0);
+if (carveHolds(sizes, gSprite, whole) >= 0) gSprite = whole;
+}
+#endif
 vec4 tex = vec4(1.0);
 #ifdef GB_ALBEDO_ONLY
 vec3 charm = tex.rgb * vColor.rgb * tex.a;

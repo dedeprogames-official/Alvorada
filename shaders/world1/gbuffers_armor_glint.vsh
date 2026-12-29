@@ -197,6 +197,32 @@ out vec4 vTangent;
 out vec3 vWorldPos;
 flat out int vMaterial;
 flat out float vLightLevel;
+#ifdef GB_PIECES
+vec4 wholeSprite(vec2 atlas) {
+vec2 ext = (vSprite.zw - vSprite.xy) * atlas;
+vec3 l = 0.5 - at_midBlock.xyz / 64.0, N = gl_Normal;
+if (abs(ext.x - ext.y) < 0.6) {
+vec2 e = abs(N.y) > 0.5 ? l.xz : (abs(N.z) > 0.5 ? l.xy : l.zy);
+return all(lessThan(abs(e - round(e)), vec2(0.02))) ? vSprite : vec4(0.0);
+}
+float n = max(ext.x, ext.y);
+vec2 st;
+if (N.y > 0.5) st = l.xz;
+else if (N.y < -0.5) st = vec2(l.x, 1.0 - l.z);
+else if (N.z > 0.5) st = vec2(l.x, 1.0 - l.y);
+else if (N.z < -0.5) st = vec2(1.0 - l.x, 1.0 - l.y);
+else if (N.x > 0.5) st = vec2(1.0 - l.z, 1.0 - l.y);
+else if (N.x < -0.5) st = vec2(l.z, 1.0 - l.y);
+else return vSprite;
+vec2 corner = vUv * atlas - st * n;
+if (ext.x > ext.y) corner.x = vSprite.x * atlas.x; else corner.y = vSprite.y * atlas.y;
+corner = floor(corner + 0.5);
+int k = int(n + 0.5);
+if (k < 16 || (k & (k - 1)) != 0 || any(lessThan(vSprite.xy * atlas, corner - 0.6)) || any(greaterThan(vSprite.zw * atlas, corner + n + 0.6))
+|| any(greaterThan(mod(corner + 0.5, n), vec2(1.0)))) return vSprite;
+return vec4(corner, corner + n) / atlas.xyxy;
+}
+#endif
 void main() {
 initGlobals();
 vUv = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
@@ -220,7 +246,11 @@ entry = wearWrite((gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz, at_midBloc
 (vMaterial + int(mc_Entity.x + 0.5) * 5) * 2 + (minOf(gl_Color.rgb) < 0.98 ? 1 : 0), block, side);
 #endif
 #ifdef CARVED_FACES
+#ifdef GB_PIECES
+carveAsk(textureSize(gtexture, 0), wholeSprite(vec2(textureSize(gtexture, 0))), carveKind(mc_Entity.x, vMaterial), entry, block, side);
+#else
 carveAsk(textureSize(gtexture, 0), vSprite, carveKind(mc_Entity.x, vMaterial), entry, block, side);
+#endif
 #endif
 }
 #endif

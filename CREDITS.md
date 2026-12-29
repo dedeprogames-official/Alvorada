@@ -30,6 +30,10 @@ The small random-number functions `hash11`, `hash12`, `hash13`, `hash22` and `ha
 - Waves: J. Tessendorf, *Simulating Ocean Water* (2001)
 - Ambient occlusion: J. Jimenez et al., *Practical Realtime Strategies for Accurate Indirect Occlusion* (2016)
 
-## Depther (experimental branch)
+## Depther (AI relief, experimental)
 
-The network that builds the relief was trained only on materials released under CC0: [ambientCG](https://ambientcg.com) and [Poly Haven](https://polyhaven.com). None of them is part of the pack.
+The network that makes the relief was trained on materials released under CC0 ([ambientCG](https://ambientcg.com) and
+[Poly Haven](https://polyhaven.com)), on blocks drawn by our own code, and on block textures of resource packs with open licences:
+Chunilla by Chunbae, Embrace Pixels by Mwti (CC BY 4.0), Vanilla Ultra by MrUltra and LivelyPBR:Classic by Lively-Studio, with colour
+palettes from LynxArt, XsRealism and Compbuild (CC BY 4.0). Some training inputs are Mojang's textures. None of these pictures is part
+of the pack. Details: [the model card](https://huggingface.co/DedeProGames/Depther).

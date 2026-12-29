@@ -223,6 +223,11 @@ flat in int vMaterial;
 flat in float vLightLevel;
 in vec2 vPart;
 in vec4 vTangent;
+#ifdef GB_PIECES
+vec4 gSprite;
+vec4 spriteIn() { return vSprite; }
+#define vSprite gSprite
+#endif
 #ifdef LABPBR
 uniform sampler2D normals;
 uniform sampler2D specular;
@@ -254,6 +259,14 @@ return 1.0;
 }
 uniform int entityId;
 void main() {
+#ifdef GB_PIECES
+gSprite = spriteIn();
+{
+vec4 whole;
+ivec2 sizes = textureSize(normals, 0).x > 1 ? textureSize(normals, 0) : textureSize(gtexture, 0);
+if (carveHolds(sizes, gSprite, whole) >= 0) gSprite = whole;
+}
+#endif
 vec2 uvP = vUv;
 vec3 behind = vec3(0.0);
 int reliefShade = 0;
@@ -318,6 +331,10 @@ float packFine = maxOf(max(abs(gradX), abs(gradY)) * sheet);
 bool photo = textureSize(normals, 0).x > 1 && packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
 if (vMaterial == MAT_LAVA) photo = deepHere = false;
 bool netMade = false;
+#ifdef DEP_MATERIALS
+bool netSeen = false;
+NetSpot net = NetSpot(0.8, 0.0, 0.0, vec2(0.0));
+#endif
 #ifdef CARVED_FACES
 netMade = packMode == 2 && packSlot >= 0 && ((texelFetch(carveSlotTex, carveSlotAt(packSlot), 0).y >> 22) & 1u) == 1u;
 #endif
@@ -356,6 +373,9 @@ if (faceEnds(next, rel + first, pN, past.x > past.y ? pB * sign(slide.y) : pT * 
 }
 #endif
 behind = v * (reliefDeep * D * held / max(-dir.z, 0.01));
+#if defined DEP_MATERIALS && defined CARVED && defined CARVE_READER
+if (netMade) { net = netSpot(r, hit); netSeen = true; }
+#endif
 float seen = reliefDeep * D / pixel;
 if (seen > PACK_SEEN) {
 vec3 L = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
@@ -440,7 +460,11 @@ g.ao *= packSky;
 vec4 nt = texture(normals, vUv);
 vec4 st = texture(specular, vUv);
 #endif
-if (abs(nt.x - 0.5) + abs(nt.y - 0.5) > 0.004) {
+bool alone = false;
+#if defined USE_PARALLAX && defined DEP_MATERIALS
+alone = netMade && netSeen;
+#endif
+if (!alone && abs(nt.x - 0.5) + abs(nt.y - 0.5) > 0.004) {
 vec3 n;
 n.xy = nt.xy * 2.0 - 1.0;
 n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.0));
@@ -456,7 +480,7 @@ hasNormalMap = true;
 if (nt.a > 0.004) reliefDeep = max(reliefDeep, 1.0 - nt.a);
 }
 #ifdef USE_PARALLAX
-else if (netMade && packN.z < 0.999) {
+else if (!alone && netMade && packN.z < 0.999) {
 vec3 T = normalize(vTangent.xyz);
 vec3 B = normalize(cross(T, g.flatNormal) * (vTangent.w < 0.0 ? 1.0 : -1.0));
 g.normal = normalize(T * packN.x + B * packN.y + g.flatNormal * packN.z);
@@ -473,6 +497,43 @@ g.emission = max(g.emission, mapShine(st.a, uvP));
 g.emission = max(g.emission, mapShine(st.a, vUv));
 #endif
 }
+#if defined USE_PARALLAX && defined DEP_MATERIALS
+if (alone) {
+vec3 T = normalize(vTangent.xyz);
+vec3 B = normalize(cross(T, g.flatNormal) * (vTangent.w < 0.0 ? 1.0 : -1.0));
+#ifndef DEP_NORMAL_GAIN
+#define DEP_NORMAL_GAIN 2.5
+#endif
+bool packSpec = ownSpec || st.r + st.g + st.b + st.a > 0.004;
+vec2 grainN = net.n * DEP_NORMAL_GAIN;
+grainN *= min(1.0, 0.9 / max(length(grainN), 1e-4));
+vec3 fine = vec3(grainN, sqrt(1.0 - dot(grainN, grainN)));
+vec3 n = normalize(mix(fine, packN, smoothstep(0.1, 0.8, length(packN.xy) / max(packN.z, 0.05))));
+bool packShine = packSpec;
+#ifdef DEPTHER_PACK_DETAIL
+if (abs(nt.x - 0.5) + abs(nt.y - 0.5) > 0.004) {
+vec3 grain = vec3(nt.xy * 2.0 - 1.0, 0.0);
+grain.z = sqrt(max(1.0 - dot(grain.xy, grain.xy), 0.05));
+n = normalize(vec3(n.xy / max(n.z, 0.2) + grain.xy / grain.z, 1.0));
+g.ao *= nt.z > 0.0 ? nt.z : 1.0;
+}
+#endif
+g.normal = normalize(T * n.x + B * n.y + g.flatNormal * n.z);
+#ifdef DEP_NET_METAL
+if (!packSpec && g.f0 < 0.9 && net.metal > 0.75) {
+g.smoothness = 1.0 - net.rough;
+g.f0 = 1.0;
+}
+#endif
+if (!packShine && g.f0 < 0.9) {
+g.smoothness = 1.0 - net.rough;
+g.f0 = 0.04;
+}
+if (!packSpec && g.f0 < 0.9)
+g.emission = max(g.emission, smoothstep(0.45, 0.85, net.glow) * smoothstep(0.2, 0.55, dot(col.rgb, vec3(0.299, 0.587, 0.114))));
+ownSpec = hasNormalMap = true;
+}
+#endif
 }
 #endif
 #ifdef CARVED_FACES
