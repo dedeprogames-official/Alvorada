@@ -1,0 +1,67 @@
+#version 430 compatibility
+#define STAGE_COMPUTE
+#define PROGRAM_SHADOWCOMP7_A
+#define WORLD_OVERWORLD
+#include "/lib/settings.glsl"
+const ivec3 workGroups = ivec3(8, 8, 2);
+#include "/lib/settings.glsl"
+#include "/lib/mood.glsl"
+uniform int frameCounter;
+#if defined VOXY || defined DISTANT_HORIZONS
+#define FAR_TERRAIN
+#endif
+#if defined RELIEF && defined IRIS_FEATURE_CUSTOM_IMAGES && defined IRIS_FEATURE_COMPUTE_SHADERS
+#define CARVED
+#endif
+#ifdef CARVED
+const uint CARVE_MAGIC = 0xCA0E0000u;
+const int CARVE_DIR = 1024;
+const int CARVE_SLOTS = 2048;
+ivec2 carveSlotAt(int slot) { return ivec2(slot & 63, slot >> 6); }
+int carveSize(uvec4 s) { return int(s.y & 4095u); }
+#ifdef CARVE_ASKER
+layout(r32ui) coherent uniform uimage2D carveDirImg;
+layout(rgba32ui) coherent uniform uimage2D carveSlotImg;
+#endif
+#endif
+#if defined DEPTHER && defined IRIS_FEATURE_SSBO && defined LABPBR && defined PARALLAX
+#define DEPTHER_ON
+#endif
+#define DEP_HEAD 4
+#define DEP_STRIDE 139264
+#define DEP_IN 0
+#if defined CARVED && defined DEPTHER_ON
+layout(local_size_x = 8, local_size_y = 8) in;
+uniform sampler2D blockAtlas;
+layout(r32ui) uniform readonly uimage2D carveDirImg;
+layout(rgba32ui) uniform readonly uimage2D carveSlotImg;
+layout(std430, binding = 0) buffer DepActs { uvec4 depHead[DEP_HEAD]; vec4 depA[]; };
+void main() {
+int t = int(gl_WorkGroupID.z);
+ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+uint total = imageLoad(carveDirImg, ivec2(0, CARVE_DIR)).r;
+uint age = imageLoad(carveDirImg, ivec2(3, CARVE_DIR)).r;
+uint done = imageLoad(carveDirImg, ivec2(1 + (frameCounter & 1), CARVE_DIR)).r;
+bool open_ = (age & 0xFFFF0000u) == CARVE_MAGIC && total <= uint(CARVE_SLOTS) && imageLoad(carveDirImg, ivec2(4 + t, CARVE_DIR)).r == age;
+int slot = int(done) + t;
+uvec4 s = uvec4(0u);
+if (open_ && slot < int(total)) s = imageLoad(carveSlotImg, carveSlotAt(slot));
+int n = carveSize(s);
+bool work = n >= 16;
+if (gl_LocalInvocationIndex == 0u && gl_WorkGroupID.xy == uvec2(0u)) depHead[t] = uvec4(work ? uint(slot) + 1u : 0u, 0u, 0u, 0u);
+if (!work) return;
+ivec2 corner = ivec2(int(s.x & 65535u), int(s.x >> 16));
+vec3 rgb = vec3(0.0);
+if (n >= 64) {
+int need = findMSB(n) - 6, lod = min(need, textureQueryLevels(blockAtlas) - 1), many = 1 << (need - lod);
+for (int k = 0; k < many * many; k++) rgb += texelFetch(blockAtlas, (corner >> lod) + p * many + ivec2(k % many, k / many), lod).rgb;
+rgb /= float(many * many);
+} else rgb = texelFetch(blockAtlas, corner + p * n / 64, 0).rgb;
+int at = t * DEP_STRIDE + DEP_IN + (p.y * 64 + p.x) * 2;
+depA[at] = vec4(rgb, 1.0);
+depA[at + 1] = vec4(clamp(log2(float(n) / 64.0), -2.0, 1.0), 0.0, 0.0, 0.0);
+}
+#else
+layout(local_size_x = 1) in;
+void main() { }
+#endif

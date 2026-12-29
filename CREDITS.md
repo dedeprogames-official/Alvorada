@@ -29,3 +29,7 @@ The small random-number functions `hash11`, `hash12`, `hash13`, `hash22` and `ha
 - Clouds: M. Wrenninge et al., *Oz: The Great and Volumetric* (2013), for light that is scattered many times
 - Waves: J. Tessendorf, *Simulating Ocean Water* (2001)
 - Ambient occlusion: J. Jimenez et al., *Practical Realtime Strategies for Accurate Indirect Occlusion* (2016)
+
+## Depther (experimental branch)
+
+The network that builds the relief was trained only on materials released under CC0: [ambientCG](https://ambientcg.com) and [Poly Haven](https://polyhaven.com). None of them is part of the pack.

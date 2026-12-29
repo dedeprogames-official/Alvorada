@@ -13,7 +13,7 @@
       - a joint is dark because little of the sky and none of the sun gets into it: both are looked up in the relief
       - where the wall ends the stones end, not a ruler: a ray that leaves the block over an edge with nothing beside it goes on to whatever stands behind
 
-    Needs common, voxel, wear, carve (reader). `normals` must be declared.
+    Needs common, voxel, wear, carve (reader). `normals` and `gtexture` must be declared.
 */
 #ifndef PACK_GRID
 #define PACK_GRID 64.0           // the ray walks on at most this many texels to a block. Finer things are pores, and those are the business of the normal map; and the outline of a stone is
@@ -111,7 +111,7 @@ float packTexel(Relief r, ivec2 c) {
     c = wornTexel(r.w, c, r.ext, at);
     if (r.slot < 0) return texelFetch(normals, (at >> r.level) + c, r.level).a;
 #if defined CARVED && defined CARVE_READER
-    int s = at == r.w.corner ? r.slot : carveOfNormals(textureSize(normals, 0), at, r.w.size.x);
+    int s = at == r.w.corner ? r.slot : carveOfNormals(textureSize(gtexture, 0), at, r.w.size.x);   // (with no pack there is no atlas of normals)
     c += carveSlotAt(s < 0 ? r.slot : s) * 64;
     vec2 v = r.level == 0 ? texelFetch(carveTex, c, 0).rg : texelFetch(carveHor, r.level == 1 ? c : c + ivec2(32, 0), 0).rg;
     return (v.x * 256.0 + v.y) / 257.0;

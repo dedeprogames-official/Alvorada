@@ -20,4 +20,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" "Alvorada_v${version}.zip" --title "Alvorada ${version}" --notes-file notes.md
+          flags=""; case "$GITHUB_REF_NAME" in *depther*) flags="--prerelease --latest=false";; esac   # experimental builds never become the latest
+          gh release create "$GITHUB_REF_NAME" "Alvorada_v${version}.zip" --title "Alvorada ${version}" --notes-file notes.md $flags

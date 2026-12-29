@@ -1049,7 +1049,7 @@ ivec2 at;
 c = wornTexel(r.w, c, r.ext, at);
 if (r.slot < 0) return texelFetch(normals, (at >> r.level) + c, r.level).a;
 #if defined CARVED && defined CARVE_READER
-int s = at == r.w.corner ? r.slot : carveOfNormals(textureSize(normals, 0), at, r.w.size.x);
+int s = at == r.w.corner ? r.slot : carveOfNormals(textureSize(gtexture, 0), at, r.w.size.x);
 c += carveSlotAt(s < 0 ? r.slot : s) * 64;
 vec2 v = r.level == 0 ? texelFetch(carveTex, c, 0).rg : texelFetch(carveHor, r.level == 1 ? c : c + ivec2(32, 0), 0).rg;
 return (v.x * 256.0 + v.y) / 257.0;
@@ -1259,6 +1259,14 @@ high = max(high, m);
 packMode = high.a > 0.004 && high.a - low.a > 0.006 ? 1 : (maxOf(max(abs(low.xy - 0.5), abs(high.xy - 0.5))) > 0.012 || low.z < 0.98 ? 2 : 0);
 }
 }
+#ifdef CARVED_FACES
+else {
+vec2 size = vec2(textureSize(gtexture, 0)), ext = (vSprite.zw - vSprite.xy) * size;
+if (abs(ext.x - ext.y) < 0.6 && carveBook(ivec2(size), ivec2(vSprite.xy * size + 0.5), int(ext.x + 0.5), packSlot, packTop) == 2
+&& ((texelFetch(carveSlotTex, carveSlotAt(packSlot), 0).y >> 22) & 1u) == 1u) packMode = 2;
+else packSlot = -1;
+}
+#endif
 #endif
 #ifdef CARVED_FACES
 bool ownMaps = false;
@@ -1305,10 +1313,14 @@ if (vLight.y > 0.05 && rainStrength < 0.9) reliefShade = int(clamp((1.0 - lit.x)
 #ifdef USE_PARALLAX
 float eyeDist = length(vWorldPos - cameraPosition), packSky = 1.0, packFlank = 0.0;
 vec3 packN = vec3(0.0, 0.0, 1.0);
-vec2 sheet = vec2(textureSize(normals, 0)), whole = max(vSprite.zw - vSprite.xy, vec2(1e-7)), packQ = (vUv - vSprite.xy) / whole;
+vec2 sheet = vec2(textureSize(normals, 0).x > 1 ? textureSize(normals, 0) : textureSize(gtexture, 0)), whole = max(vSprite.zw - vSprite.xy, vec2(1e-7)), packQ = (vUv - vSprite.xy) / whole;
 float packFine = maxOf(max(abs(gradX), abs(gradY)) * sheet);
-bool photo = packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
+bool photo = textureSize(normals, 0).x > 1 && packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
 if (vMaterial == MAT_LAVA) photo = deepHere = false;
+bool netMade = false;
+#ifdef CARVED_FACES
+netMade = packMode == 2 && packSlot >= 0 && ((texelFetch(carveSlotTex, carveSlotAt(packSlot), 0).y >> 22) & 1u) == 1u;
+#endif
 Worn worn;
 worn.corner = worn.size = ivec2(1);
 worn.entry = 0u;
@@ -1334,7 +1346,13 @@ vec2 hit = packQ + slide * reliefDeep;
 #ifdef PACK_EDGES
 if (any(notEqual(floor(hit), vec2(0.0))) && all(greaterThan(span, vec2(0.98)))) {
 vec2 past = mix(max(-hit, 0.0), max(hit - 1.0, 0.0), greaterThan(slide, vec2(0.0))) / max(abs(slide), vec2(1e-6));
-if (faceEnds(worn, vWorldPos - cameraPosition, pN, past.x > past.y ? pT * sign(slide.x) : pB * sign(slide.y))) discard;
+vec3 rel = vWorldPos - cameraPosition, first = past.x > past.y ? pT * sign(slide.x) : pB * sign(slide.y);
+if (faceEnds(worn, rel, pN, first)) discard;
+if (past.x > 0.0 && past.y > 0.0) {
+Worn next = worn;
+next.block += ivec3(round(first));
+if (faceEnds(next, rel + first, pN, past.x > past.y ? pB * sign(slide.y) : pT * sign(slide.x))) discard;
+}
 }
 #endif
 behind = v * (reliefDeep * D * held / max(-dir.z, 0.01));
@@ -1345,10 +1363,10 @@ float near = smoothstep(0.25, 1.5, seen);
 vec2 lit = packLight(r, hit, reliefDeep, vec3(dot(L, pT), dot(L, pB), dot(L, pN)), D, bn.rg);
 packSky = mix(1.0, lit.y, near);
 if (vLight.y > 0.05 && rainStrength < 0.9) reliefShade = int(clamp((1.0 - lit.x) * near * 3.0 + bn.a, 0.0, 3.0));
-if (packMode == 1) {
+if (packMode == 1 || netMade) {
 vec2 e = 1.25 / vec2(r.ext);
 vec2 slope = packSlope(r, hit, e) * D / span;
-packFlank = smoothstep(0.8, 2.2, length(slope)) * near;
+packFlank = (netMade ? smoothstep(0.15, 1.1, length(slope)) : smoothstep(0.8, 2.2, length(slope))) * near;
 packN = normalize(vec3(-slope, 1.0));
 }
 }
@@ -1458,6 +1476,14 @@ g.ao *= nt.z > 0.0 ? nt.z : 1.0;
 hasNormalMap = true;
 if (nt.a > 0.004) reliefDeep = max(reliefDeep, 1.0 - nt.a);
 }
+#ifdef USE_PARALLAX
+else if (netMade && packN.z < 0.999) {
+vec3 T = normalize(vTangent.xyz);
+vec3 B = normalize(cross(T, g.flatNormal) * (vTangent.w < 0.0 ? 1.0 : -1.0));
+g.normal = normalize(T * packN.x + B * packN.y + g.flatNormal * packN.z);
+hasNormalMap = true;
+}
+#endif
 if (st.r + st.g + st.b > 0.004 || (st.a > 0.004 && st.a < 0.998)) {
 g.smoothness = st.r;
 g.f0 = st.g;

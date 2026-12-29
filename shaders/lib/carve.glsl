@@ -24,6 +24,7 @@
 #endif
 
 #ifdef CARVED
+const uint CARVE_MAGIC = 0xCA0E0000u;    // (the upper half is the edition: a new one for every change of the hands, or the old carvings stay)
 const int CARVE_DIR = 1024;
 const int CARVE_SLOTS = 2048;
 const float CARVE_PX = 60.0;             // (and a rim of two on every side that repeats the opposite one)

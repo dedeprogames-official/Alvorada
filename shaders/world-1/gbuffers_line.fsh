@@ -208,6 +208,9 @@ float burning = -1.0;
 float molten = -1.0;
 if (col.a < max(alphaTestRef, 0.004)) discard;
 if (col.a < 0.97 && col.a < blueNoise(gl_FragCoord.xy).g) discard;
+#if defined DEPTHER && defined PARALLAX && !defined DEPTHER_OUTLINE && defined MC_RENDER_STAGE_OUTLINE
+if (renderStage == MC_RENDER_STAGE_OUTLINE) discard;
+#endif
 #ifdef MC_RENDER_STAGE_OUTLINE
 if (renderStage != MC_RENDER_STAGE_OUTLINE)
 #endif

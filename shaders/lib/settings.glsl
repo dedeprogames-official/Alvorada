@@ -168,6 +168,10 @@
 #define PARALLAX_DEPTH 0.25 // [0.05 0.08 0.1 0.12 0.15 0.2 0.25 0.3 0.4 0.5]
 #define PACK_EDGES
 #define RELIEF
+// IA: Depther, our own neural network, worked out by the shader itself: it makes the relief of every block texture
+#define DEPTHER
+#define DEPTHER_DEPTH 0.16 // [0.06 0.09 0.12 0.16 0.2 0.25]
+//#define DEPTHER_OUTLINE              // the frame round the block one looks at (it floats over the deep relief)
 #define RELIEF_STRENGTH 1.0 // [0.25 0.5 0.75 1.0 1.25 1.5 2.0]
 #define CONTACT_SHADOWS
 #define INDIRECT_LIGHT
@@ -197,6 +201,10 @@
 #ifdef SUN_SHAFTS
 #endif
 #ifdef PARALLAX
+#endif
+#ifdef DEPTHER
+#endif
+#ifdef DEPTHER_OUTLINE
 #endif
 #ifdef GLOWING_ORES
 #endif

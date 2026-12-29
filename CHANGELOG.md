@@ -1,3 +1,25 @@
+# Alvorada 1.2.3 + Depther 1.0 (experimental)
+
+## English
+
+**Experimental build, apart from the main release.** Everything of 1.2.3, plus:
+
+- **AI relief (Depther):** our own neural network, worked out by the shader itself, builds the relief of every block texture from its colour alone, with any resource pack or with the game's own textures. Menu: *AI (Depther)*, with a depth of up to 25 cm.
+- The relief it makes is lit by its own slopes, so joints catch light and shadow.
+- The frame round the block one looks at is hidden, as it floated over the deep relief (*AI (Depther) > Block Outline* brings it back).
+- It costs more: the first start takes longer, and new textures are worked out a few per frame, so a new place settles within seconds. Tested on an NVIDIA card only.
+- The network was trained only on CC0 materials (ambientCG and Poly Haven).
+
+## Português
+
+**Versão experimental, separada da principal.** Tudo da 1.2.3, mais:
+
+- **Relevo por IA (Depther):** uma rede neural nossa, calculada pela própria shader, cria o relevo de cada textura de bloco só a partir da cor, com qualquer pacote de texturas ou com as do jogo. Menu: *IA (Depther)*, com até 25 cm de fundura.
+- O relevo criado por ela é iluminado pelas próprias inclinações, então os rejuntes pegam luz e sombra.
+- O quadro em volta do bloco que você olha fica escondido, porque flutuava sobre o relevo fundo (*IA (Depther) > Contorno do bloco* traz de volta).
+- Custa mais: a primeira abertura demora mais, e as texturas novas são calculadas algumas por quadro, então um lugar novo se ajusta em segundos. Testada só em placa NVIDIA.
+- A rede foi treinada só com materiais CC0 (ambientCG e Poly Haven).
+
 # Alvorada 1.2.3
 
 ## English

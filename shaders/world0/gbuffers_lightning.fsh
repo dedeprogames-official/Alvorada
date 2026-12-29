@@ -244,10 +244,14 @@ if (vLight.y > 0.05 && rainStrength < 0.9) reliefShade = int(clamp((1.0 - lit.x)
 #ifdef USE_PARALLAX
 float eyeDist = length(vWorldPos - cameraPosition), packSky = 1.0, packFlank = 0.0;
 vec3 packN = vec3(0.0, 0.0, 1.0);
-vec2 sheet = vec2(textureSize(normals, 0)), whole = max(vSprite.zw - vSprite.xy, vec2(1e-7)), packQ = (vUv - vSprite.xy) / whole;
+vec2 sheet = vec2(textureSize(normals, 0).x > 1 ? textureSize(normals, 0) : textureSize(gtexture, 0)), whole = max(vSprite.zw - vSprite.xy, vec2(1e-7)), packQ = (vUv - vSprite.xy) / whole;
 float packFine = maxOf(max(abs(gradX), abs(gradY)) * sheet);
-bool photo = packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
+bool photo = textureSize(normals, 0).x > 1 && packFine < PACK_NEAR && minOf(whole * sheet) >= PACK_PHOTO, deepHere = packMode == 1 || (packMode == 2 && packSlot >= 0);
 if (vMaterial == MAT_LAVA) photo = deepHere = false;
+bool netMade = false;
+#ifdef CARVED_FACES
+netMade = packMode == 2 && packSlot >= 0 && ((texelFetch(carveSlotTex, carveSlotAt(packSlot), 0).y >> 22) & 1u) == 1u;
+#endif
 Worn worn;
 worn.corner = worn.size = ivec2(1);
 worn.entry = 0u;
@@ -273,7 +277,13 @@ vec2 hit = packQ + slide * reliefDeep;
 #ifdef PACK_EDGES
 if (any(notEqual(floor(hit), vec2(0.0))) && all(greaterThan(span, vec2(0.98)))) {
 vec2 past = mix(max(-hit, 0.0), max(hit - 1.0, 0.0), greaterThan(slide, vec2(0.0))) / max(abs(slide), vec2(1e-6));
-if (faceEnds(worn, vWorldPos - cameraPosition, pN, past.x > past.y ? pT * sign(slide.x) : pB * sign(slide.y))) discard;
+vec3 rel = vWorldPos - cameraPosition, first = past.x > past.y ? pT * sign(slide.x) : pB * sign(slide.y);
+if (faceEnds(worn, rel, pN, first)) discard;
+if (past.x > 0.0 && past.y > 0.0) {
+Worn next = worn;
+next.block += ivec3(round(first));
+if (faceEnds(next, rel + first, pN, past.x > past.y ? pB * sign(slide.y) : pT * sign(slide.x))) discard;
+}
 }
 #endif
 behind = v * (reliefDeep * D * held / max(-dir.z, 0.01));
@@ -284,10 +294,10 @@ float near = smoothstep(0.25, 1.5, seen);
 vec2 lit = packLight(r, hit, reliefDeep, vec3(dot(L, pT), dot(L, pB), dot(L, pN)), D, bn.rg);
 packSky = mix(1.0, lit.y, near);
 if (vLight.y > 0.05 && rainStrength < 0.9) reliefShade = int(clamp((1.0 - lit.x) * near * 3.0 + bn.a, 0.0, 3.0));
-if (packMode == 1) {
+if (packMode == 1 || netMade) {
 vec2 e = 1.25 / vec2(r.ext);
 vec2 slope = packSlope(r, hit, e) * D / span;
-packFlank = smoothstep(0.8, 2.2, length(slope)) * near;
+packFlank = (netMade ? smoothstep(0.15, 1.1, length(slope)) : smoothstep(0.8, 2.2, length(slope))) * near;
 packN = normalize(vec3(-slope, 1.0));
 }
 }

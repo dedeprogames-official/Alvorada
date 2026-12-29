@@ -49,6 +49,7 @@ layout(r32ui) uniform writeonly uimage3D wearImg;
 #define CARVED
 #endif
 #ifdef CARVED
+const uint CARVE_MAGIC = 0xCA0E0000u;
 const int CARVE_DIR = 1024;
 const int CARVE_SLOTS = 2048;
 const float CARVE_PX = 60.0;
@@ -67,6 +68,13 @@ layout(r32ui) coherent uniform uimage2D carveDirImg;
 layout(rgba32ui) coherent uniform uimage2D carveSlotImg;
 #endif
 #endif
+#if defined DEPTHER && defined IRIS_FEATURE_SSBO && defined LABPBR && defined PARALLAX
+#define DEPTHER_ON
+#endif
+#define DEP_BATCH 2
+#define DEP_HEAD 4
+#define DEP_STRIDE 139264
+#define DEP_OUT 131072
 #ifdef CARVED
 layout(local_size_x = 16, local_size_y = 16) in;
 const ivec3 workGroups = ivec3(16, 1, 1);
@@ -76,8 +84,12 @@ layout(rg8) uniform writeonly image2D carveImg;
 layout(rgba8) uniform writeonly image2D carveHorImg;
 layout(r32ui) uniform uimage2D carveDirImg;
 layout(rgba32ui) uniform uimage2D carveSlotImg;
-const uint MAGIC = 0xCA0D0000u;
+const uint MAGIC = CARVE_MAGIC;
 const int G = 16;
+#ifdef DEPTHER_ON
+layout(std430, binding = 0) readonly buffer DepActs { uvec4 depHead[DEP_HEAD]; vec4 depA[]; };
+shared int sDepSum, sDepSq;
+#endif
 shared float sL[256];
 shared float sB[256];
 shared float sJ[256];
@@ -190,9 +202,15 @@ barrier();
 if (li == 0) imageStore(carveDirImg, ivec2(4 + job, CARVE_DIR), uvec4(age));
 return;
 }
-if (li == 0 && job == 0) imageStore(carveDirImg, newer, uvec4(min(total, done + 16u)));
+#ifdef DEPTHER_ON
+const uint TAKE = uint(DEP_BATCH);
+#else
+const uint TAKE = 16u;
+#endif
+if (li == 0 && job == 0) imageStore(carveDirImg, newer, uvec4(min(total, done + TAKE)));
 int slot = int(done) + job;
 bool fresh = slot < int(total);
+if (fresh && job >= int(TAKE)) return;
 if (!fresh) {
 if (done == 0u) return;
 slot = int((uint(frameCounter) * 16u + uint(job)) % done);
@@ -247,6 +265,11 @@ atomicAdd(sNearHash, (e + 1u) * uint(li * 2 + 1) * 7919u);
 }
 barrier();
 int mode = !maps ? 0 : (sHigh > 1u && sHigh - sLow > 1u ? 1 : (sTilt > 3000u ? 2 : 0));
+bool byNet = false;
+#if defined DEPTHER_ON && defined PARALLAX
+byNet = fresh && job < DEP_BATCH && depHead[job].x == uint(slot) + 1u;
+if (byNet) mode = 2;
+#endif
 #ifndef PARALLAX
 if (mode == 2) mode = 1;
 #endif
@@ -255,11 +278,34 @@ if (mode == 2 && li == 0) sHigh = 0u;
 barrier();
 uint hash = (sHash << 16) | (sMine == 1u || fresh ? sNearHash & 0xFFFFu : s.w & 0xFFFFu) | 1u;
 if (!fresh && (hash == s.w || (mode != 2 && (hash >> 16) == (s.w >> 16)))) return;
+if (!fresh && ((s.y >> 22) & 1u) != 0u && (hash >> 16) == (s.w >> 16)) return;
 if (mode != 0) {
 if (mode == 2) {
 float most = carveRise(kind);
 ivec2 to = carveSlotAt(slot) * 64;
+if (byNet) {
+#ifdef DEPTHER_ON
+if (li == 0) { sDepSum = 0; sDepSq = 0; }
+barrier();
+int base = job * DEP_STRIDE + DEP_OUT;
 for (int k = li; k < 4096; k += 256) {
+float h = clamp(depA[base + k * 2].x, -8.0, 8.0);
+sH[k] = h;
+atomicAdd(sDepSum, int(h * 256.0));
+atomicAdd(sDepSq, int(h * h * 256.0));
+}
+barrier();
+memoryBarrierShared();
+float mean = float(sDepSum) / (256.0 * 4096.0), spread = sqrt(max(float(sDepSq) / (256.0 * 4096.0) - mean * mean, 1e-4));
+for (int k = li; k < 4096; k += 256) {
+ivec2 p = ivec2(k & 63, k >> 6);
+float deep = DEPTHER_DEPTH * clamp(0.5 - 0.35 * (sH[k] - mean) / max(spread, 0.1), 0.0, 1.0);
+sH[k] = saturate(1.0 - 4.0 * deep);
+imageStore(carveImg, to + p, halves(sH[k]));
+atomicMax(sHigh, uint(ceil(sH[k] * 255.0)));
+}
+#endif
+} else for (int k = li; k < 4096; k += 256) {
 ivec2 p = ivec2(k & 63, k >> 6);
 float deep = most * (1.0 - tanh(heightOf((vec2(p) + 0.5) / 64.0, n) / most));
 sH[k] = saturate(1.0 - 4.0 * deep);
@@ -278,7 +324,7 @@ for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) q += sH[(t.y * 4 + y) * 
 imageStore(carveHorImg, to + ivec2(32, 0) + t, halves(q / 16.0));
 }
 if (fresh) enter(li, corner, n, slot);
-if (li == 0) imageStore(carveSlotImg, carveSlotAt(slot), uvec4(s.x, (s.y & ~(3u << 20)) | uint(mode) << 20, (s.z & ~255u) | clamp(sHigh, 1u, 255u), hash));
+if (li == 0) imageStore(carveSlotImg, carveSlotAt(slot), uvec4(s.x, (s.y & ~(7u << 20)) | uint(mode) << 20 | (byNet ? 1u << 22 : 0u), (s.z & ~255u) | clamp(sHigh, 1u, 255u), hash));
 return;
 }
 float mean = float(sSum) / (1023.0 * 256.0), sd = sqrt(max(float(sSum2) / (1023.0 * 256.0) - mean * mean, 0.0));
