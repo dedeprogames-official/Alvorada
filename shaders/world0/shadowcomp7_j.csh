@@ -7,90 +7,90 @@
 const ivec3 workGroups = ivec3(1, 1, 1);
 #elif DEPTHER_MODEL == 13
 #define DEP_S 8
-#define DEP_MODE 1
+#define DEP_MODE 0
 #define DEP_ACT 1
 #define DEP_SEP 0
 #define DEP_CONCAT 0
 #define DEP_DIL 1
 #define DEP_KS 3
 #define DEP_DEPTH 0
-#define DEP_SRC 57344
+#define DEP_SRC 65536
 #define DEP_SRC2 0
-#define DEP_DST 65536
+#define DEP_DST 98304
 #define DEP_STRIDE 139264
-#define DEP_IG 32
+#define DEP_IG 48
 #define DEP_OG 48
 #define DEP_OB 4
 #define DEP_NB 12
-#define DEP_W 1148800
-#define DEP_BIAS 1204096
+#define DEP_W 1204144
+#define DEP_BIAS 1287088
 #define DEP_PASS
 const ivec3 workGroups = ivec3(1, 1, 24);
 #elif DEPTHER_MODEL == 14
 const ivec3 workGroups = ivec3(1, 1, 1);
 #elif DEPTHER_MODEL == 11
 #define DEP_S 8
-#define DEP_MODE 1
+#define DEP_MODE 0
 #define DEP_ACT 1
 #define DEP_SEP 0
 #define DEP_CONCAT 0
 #define DEP_DIL 1
 #define DEP_KS 3
 #define DEP_DEPTH 0
-#define DEP_SRC 57344
+#define DEP_SRC 65536
 #define DEP_SRC2 0
-#define DEP_DST 65536
+#define DEP_DST 98304
 #define DEP_STRIDE 139264
-#define DEP_IG 32
+#define DEP_IG 48
 #define DEP_OG 48
 #define DEP_OB 4
 #define DEP_NB 12
-#define DEP_W 633156
-#define DEP_BIAS 688452
+#define DEP_W 688500
+#define DEP_BIAS 771444
 #define DEP_PASS
 const ivec3 workGroups = ivec3(1, 1, 24);
 #elif DEPTHER_MODEL == 12
 const ivec3 workGroups = ivec3(1, 1, 1);
 #elif DEPTHER_MODEL == 10
 #define DEP_S 8
-#define DEP_MODE 1
+#define DEP_MODE 0
 #define DEP_ACT 1
 #define DEP_SEP 0
 #define DEP_CONCAT 0
 #define DEP_DIL 1
 #define DEP_KS 3
 #define DEP_DEPTH 0
-#define DEP_SRC 57344
+#define DEP_SRC 65536
 #define DEP_SRC2 0
-#define DEP_DST 65536
+#define DEP_DST 98304
 #define DEP_STRIDE 139264
-#define DEP_IG 32
+#define DEP_IG 48
 #define DEP_OG 48
 #define DEP_OB 4
 #define DEP_NB 12
-#define DEP_W 118240
-#define DEP_BIAS 173536
+#define DEP_W 173584
+#define DEP_BIAS 256528
 #define DEP_PASS
 const ivec3 workGroups = ivec3(1, 1, 24);
 #else
 #define DEP_S 8
-#define DEP_MODE 1
+#define DEP_MODE 0
 #define DEP_ACT 1
 #define DEP_SEP 0
 #define DEP_CONCAT 0
 #define DEP_DIL 1
 #define DEP_KS 3
 #define DEP_DEPTH 0
-#define DEP_SRC 57344
+#define DEP_SRC 65536
 #define DEP_SRC2 0
-#define DEP_DST 65536
+#define DEP_DST 98304
 #define DEP_STRIDE 139264
-#define DEP_IG 32
+#define DEP_IG 48
 #define DEP_OG 48
 #define DEP_OB 4
 #define DEP_NB 12
-#define DEP_W 1664444
-#define DEP_BIAS 1719740
+#define DEP_W 1719788
+#define DEP_BIAS 1802732
 #define DEP_PASS
 const ivec3 workGroups = ivec3(1, 1, 24);
 #endif

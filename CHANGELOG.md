@@ -10,6 +10,8 @@
 - It costs a little speed, mostly while a new place is being worked out. It needs Iris. Tested on an NVIDIA card only.
 - The models are public at huggingface.co/DedeProGames/Depther.
 
+**New: opening screen.** After the pack loads, and when you change worlds, ALVORADA and a loading bar show what is still being made ready: the sky, the lights and the blocks (with the AI on, the neural network, block by block). While the card is still compiling nothing can be shown, so it comes with the first picture. In English or Portuguese; *Camera > Opening screen* turns it off.
+
 ## Português
 
 **Novo: relevo por IA (Depther), experimental e desligado por padrão.** A nossa rede neural, calculada pela própria shader na placa de vídeo, cria o relevo de cada textura de bloco só a partir da cor, com qualquer pacote ou com as texturas do jogo. Com ela desligada, a shader é a 1.2.3.
@@ -19,6 +21,8 @@
 - Onde o seu pacote de texturas traz os mapas dele, o brilho e a luz são do pacote, e os blocos que ele marca como metal ficam com o relevo dele.
 - Pesa um pouco, mais enquanto um lugar novo é calculado. Precisa do Iris. Testada só em placa NVIDIA.
 - Os modelos são públicos em huggingface.co/DedeProGames/Depther.
+
+**Novo: tela de abertura.** Depois que a shader carrega, e ao mudar de mundo, ALVORADA e uma barra de carregamento mostram o que ainda está sendo preparado: o céu, as luzes e os blocos (com a IA ligada, a rede neural, bloco a bloco). Enquanto a placa compila não dá para mostrar nada, então ela aparece junto com a primeira imagem. Em inglês ou português; *Câmera > Tela de abertura* desliga.
 
 # Alvorada 1.2.3
 

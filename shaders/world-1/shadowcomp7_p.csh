@@ -6,93 +6,93 @@
 #if DEPTHER_MODEL == 16
 const ivec3 workGroups = ivec3(1, 1, 1);
 #elif DEPTHER_MODEL == 13
-#define DEP_S 32
-#define DEP_MODE 0
+#define DEP_S 64
+#define DEP_MODE 2
 #define DEP_ACT 1
 #define DEP_SEP 0
-#define DEP_CONCAT 1
+#define DEP_CONCAT 0
 #define DEP_DIL 1
 #define DEP_KS 3
 #define DEP_DEPTH 0
-#define DEP_SRC 98304
-#define DEP_SRC2 40960
-#define DEP_DST 65536
+#define DEP_SRC 65536
+#define DEP_SRC2 0
+#define DEP_DST 98304
 #define DEP_STRIDE 139264
-#define DEP_IG 32
-#define DEP_OG 16
+#define DEP_IG 16
+#define DEP_OG 8
 #define DEP_OB 4
-#define DEP_NB 4
-#define DEP_W 1517664
-#define DEP_BIAS 1536096
+#define DEP_NB 2
+#define DEP_W 1536112
+#define DEP_BIAS 1540720
 #define DEP_PASS
-const ivec3 workGroups = ivec3(2, 2, 8);
+const ivec3 workGroups = ivec3(4, 4, 4);
 #elif DEPTHER_MODEL == 14
 const ivec3 workGroups = ivec3(1, 1, 1);
 #elif DEPTHER_MODEL == 11
-#define DEP_S 32
-#define DEP_MODE 0
+#define DEP_S 64
+#define DEP_MODE 2
 #define DEP_ACT 1
 #define DEP_SEP 0
-#define DEP_CONCAT 1
+#define DEP_CONCAT 0
 #define DEP_DIL 1
 #define DEP_KS 3
 #define DEP_DEPTH 0
-#define DEP_SRC 98304
-#define DEP_SRC2 40960
-#define DEP_DST 65536
+#define DEP_SRC 65536
+#define DEP_SRC2 0
+#define DEP_DST 98304
 #define DEP_STRIDE 139264
-#define DEP_IG 32
-#define DEP_OG 16
+#define DEP_IG 16
+#define DEP_OG 8
 #define DEP_OB 4
-#define DEP_NB 4
-#define DEP_W 1002020
-#define DEP_BIAS 1020452
+#define DEP_NB 2
+#define DEP_W 1020468
+#define DEP_BIAS 1025076
 #define DEP_PASS
-const ivec3 workGroups = ivec3(2, 2, 8);
+const ivec3 workGroups = ivec3(4, 4, 4);
 #elif DEPTHER_MODEL == 12
 const ivec3 workGroups = ivec3(1, 1, 1);
 #elif DEPTHER_MODEL == 10
-#define DEP_S 32
-#define DEP_MODE 0
+#define DEP_S 64
+#define DEP_MODE 2
 #define DEP_ACT 1
 #define DEP_SEP 0
-#define DEP_CONCAT 1
+#define DEP_CONCAT 0
 #define DEP_DIL 1
 #define DEP_KS 3
 #define DEP_DEPTH 0
-#define DEP_SRC 98304
-#define DEP_SRC2 40960
-#define DEP_DST 65536
+#define DEP_SRC 65536
+#define DEP_SRC2 0
+#define DEP_DST 98304
 #define DEP_STRIDE 139264
-#define DEP_IG 32
-#define DEP_OG 16
+#define DEP_IG 16
+#define DEP_OG 8
 #define DEP_OB 4
-#define DEP_NB 4
-#define DEP_W 487104
-#define DEP_BIAS 505536
+#define DEP_NB 2
+#define DEP_W 505552
+#define DEP_BIAS 510160
 #define DEP_PASS
-const ivec3 workGroups = ivec3(2, 2, 8);
+const ivec3 workGroups = ivec3(4, 4, 4);
 #else
-#define DEP_S 32
-#define DEP_MODE 0
+#define DEP_S 64
+#define DEP_MODE 2
 #define DEP_ACT 1
 #define DEP_SEP 0
-#define DEP_CONCAT 1
+#define DEP_CONCAT 0
 #define DEP_DIL 1
 #define DEP_KS 3
 #define DEP_DEPTH 0
-#define DEP_SRC 98304
-#define DEP_SRC2 40960
-#define DEP_DST 65536
+#define DEP_SRC 65536
+#define DEP_SRC2 0
+#define DEP_DST 98304
 #define DEP_STRIDE 139264
-#define DEP_IG 32
-#define DEP_OG 16
+#define DEP_IG 16
+#define DEP_OG 8
 #define DEP_OB 4
-#define DEP_NB 4
-#define DEP_W 2033308
-#define DEP_BIAS 2051740
+#define DEP_NB 2
+#define DEP_W 2051756
+#define DEP_BIAS 2056364
 #define DEP_PASS
-const ivec3 workGroups = ivec3(2, 2, 8);
+const ivec3 workGroups = ivec3(4, 4, 4);
 #endif
 #ifdef DEP_PASS
 #include "/lib/settings.glsl"

@@ -131,6 +131,8 @@
 #define BODY_EFFECTS
 #define MOTION_BLUR_STRENGTH 1.0 // [0.25 0.5 0.75 1.0 1.5 2.0]
 #define LAND_ARRIVES
+#define LOADING_SCREEN                 // the Alvorada opening right after the pack loads: the name, and how far things are
+#define LOADING_LANGUAGE 0 // [0 1]
 #define LOCAL_EXPOSURE
 #define LOCAL_LIFT 1.0 // [0.25 0.5 0.75 1.0 1.25 1.5 2.0]
 #define GLARE_STRENGTH 1.0 // [0.0 0.25 0.5 0.75 1.0 1.25 1.5 2.0]
@@ -267,6 +269,8 @@
 #ifdef LONG_EXPOSURE
 #endif
 #ifdef GRIDLINES
+#endif
+#ifdef LOADING_SCREEN
 #endif
 #ifdef WATER_ON_LENS
 #endif
