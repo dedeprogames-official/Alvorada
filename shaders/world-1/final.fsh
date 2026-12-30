@@ -942,7 +942,7 @@ uint done = loadDone, total = loadTotal, quiet = loadQuiet, frames = loadFrames;
 shown = 0.62; ready = 0.0; t = 3.0; sky = 1.0; light = 0.7; done = 312u; total = 540u; quiet = 0u; frames = 40u;
 #endif
 float a = ready > 0.0 ? 1.0 - smoothstep(0.3, 1.2, t - ready) : 1.0;
-if (a <= 0.0) return color;
+if (a <= 0.0 || frames == 0u || frames > 6000u) return color;
 vec2 view = vec2(viewWidth, viewHeight), p = vec2(gl_FragCoord.x, viewHeight - gl_FragCoord.y);
 float s = max(1.0, floor(min(viewHeight / 270.0, viewWidth / 420.0)));
 float wide = 200.0 * s, high = 98.0 * s;

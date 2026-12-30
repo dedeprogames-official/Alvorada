@@ -54,8 +54,8 @@ blocks = made ? 1.0 : (total > 0u ? 0.95 * float(done) / float(total) : 0.0);
 #endif
 float sum = 0.15 * loadSky + 0.10 * loadLight + 0.75 * blocks;
 loadShown = max(loadShown, mix(loadShown, sum, 0.2));
-if ((loadSky >= 1.0 && loadLight >= 1.0 && made && loadTime > 2.0) || loadTime > 40.0) {
-loadReadyAt = loadTime;
+if ((loadSky >= 1.0 && loadLight >= 1.0 && made && loadTime > 2.0) || loadTime > 40.0 || loadFrames > 4800u) {
+loadReadyAt = max(loadTime, 0.001);
 loadShown = 1.0;
 }
 }

@@ -2,7 +2,7 @@
 
 ## English
 
-**New: AI relief (Depther), experimental and off by default.** Our own neural network, worked out by the shader itself on the graphics card, makes the relief of every block texture from its colour alone, with any resource pack or the game's own textures. With it off, the shader is the 1.2.3.
+**New: AI relief (Depther), experimental and off by default.** Our own neural network, worked out by the shader itself on the graphics card, makes the relief of every block texture from its colour alone, with any resource pack or the game's own textures. With it off, the picture is the same as in 1.2.3.
 
 - Turn it on in *AI (Depther)*. One button chooses the version and the model: 1.3 (the default), 1.2 or 1.1, each with model A (the full network) or model B (small and light, for weaker cards), and 1.0 Preview.
 - It makes the joints of bricks, planks and stone deep and keeps smooth things smooth; on 16-pixel textures the shader keeps Alvorada's own relief.
@@ -14,7 +14,7 @@
 
 ## Português
 
-**Novo: relevo por IA (Depther), experimental e desligado por padrão.** A nossa rede neural, calculada pela própria shader na placa de vídeo, cria o relevo de cada textura de bloco só a partir da cor, com qualquer pacote ou com as texturas do jogo. Com ela desligada, a shader é a 1.2.3.
+**Novo: relevo por IA (Depther), experimental e desligado por padrão.** A nossa rede neural, calculada pela própria shader na placa de vídeo, cria o relevo de cada textura de bloco só a partir da cor, com qualquer pacote ou com as texturas do jogo. Com ela desligada, a imagem é a mesma da 1.2.3.
 
 - Ligue em *IA (Depther)*. Um botão escolhe a versão e o modelo: 1.3 (o padrão), 1.2 ou 1.1, cada uma com o modelo A (completo) ou o B (pequeno e leve, para placas mais fracas), e a 1.0 Preview.
 - Afunda os rejuntes de tijolos, tábuas e pedras e deixa liso o que é liso; nas texturas de 16 pixels a shader mantém o relevo próprio da Alvorada.
