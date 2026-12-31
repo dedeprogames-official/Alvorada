@@ -211,6 +211,7 @@ alpha = mix(alpha, 0.35, rainStrength);
 albedo = mix(albedo, 0.97, rainStrength);
 return vec3(max(v, 1.5), alpha, albedo);
 }
+float moonlitNight() { return (1.0 - smoothstep(-0.30, -0.14, gSunDir.y)) * (1.0 - rainStrength) * smoothstep(0.12, 0.65, gMoonPhaseLit); }
 void initGlobals() {
 gSunDir = normalize(mat3(gbufferModelViewInverse) * sunPosition);
 gMoonDir = normalize(mat3(gbufferModelViewInverse) * moonPosition);
@@ -2456,7 +2457,11 @@ const float LW0 = -4.322;
 float lw = log2(W);
 float le = EXP_C - EXP_SLOPE * max(lw, LW0) - 0.395 * min(lw - LW0, 0.0);
 le += meterEV * open * open;
+#ifdef NO_SKY_WORLD
 le += NIGHT_OPEN * (1.0 + 0.9 * rainSeen) * (1.0 - gDayFactor);
+#else
+le += (NIGHT_OPEN - 0.55 * moonlitNight() * open) * (1.0 + 0.9 * rainSeen) * (1.0 - gDayFactor);
+#endif
 #ifndef NO_SKY_WORLD
 le += 0.30 * smoothstep(-0.22, -0.08, gSunDir.y) * (1.0 - smoothstep(-0.01, 0.09, gSunDir.y)) * (1.0 - rainStrength);
 #endif

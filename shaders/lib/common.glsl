@@ -438,6 +438,9 @@ vec3 airVisibilityNow() {
     return vec3(max(v, 1.5), alpha, albedo);
 }
 
+// The dead of a clear night with a moon to light it: 0 by day and at dusk, in rain and under a new moon, 1 under a full one
+float moonlitNight() { return (1.0 - smoothstep(-0.30, -0.14, gSunDir.y)) * (1.0 - rainStrength) * smoothstep(0.12, 0.65, gMoonPhaseLit); }
+
 void initGlobals() {
     gSunDir   = normalize(mat3(gbufferModelViewInverse) * sunPosition);
     gMoonDir  = normalize(mat3(gbufferModelViewInverse) * moonPosition);

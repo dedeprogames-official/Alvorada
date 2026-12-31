@@ -1,3 +1,13 @@
+# Alvorada 1.2.6
+
+## English
+
+**A softer moon.** On clear moonlit nights the eye now opens less, and moonlight falls on the land with its true strength instead of almost twice it, so grass and walls away from torches are no longer washed white. Rain, caves, moonless nights, dusk, sunset and day are as they were.
+
+## Português
+
+**Uma lua mais suave.** Nas noites claras de lua o olho agora abre menos, e o luar ilumina a terra com a força de verdade, e não com quase o dobro: a grama e as paredes longe das tochas deixam de ficar esbranquiçadas. Chuva, cavernas, noites sem lua, o anoitecer, o pôr do sol e o dia continuam como estavam.
+
 # Alvorada 1.2.5
 
 ## English

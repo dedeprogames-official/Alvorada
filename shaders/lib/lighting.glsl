@@ -278,7 +278,11 @@ vec3 shadeSurface(Surface s, LightEnv env, ShadowInfo shadow, float cloudSh) {
     // whole of its underside. beam: how much of the disc is left, glow: the light the cloud passes on (see clouds.glsl)
     float beam = cloudBeam(cloudSh);
     float cloudGlow = max(cloudSh - beam, 0.0);
-    vec3 lc = env.lightColor * SUN_STRENGTH * mix(1.9, 1.0, gDayFactor);           // (moonlight, a little more than there is)
+#ifdef NO_SKY_WORLD
+    vec3 lc = env.lightColor * SUN_STRENGTH * mix(1.9, 1.0, gDayFactor);
+#else
+    vec3 lc = env.lightColor * SUN_STRENGTH * mix(mix(1.9, 1.0, moonlitNight()), 1.0, gDayFactor);   // (the moon: a little more than there is at dusk, as it is under a high full moon)
+#endif
 
     // light that crossed water: absorbed along the way, focused by the waves
     vec3 waterT = vec3(1.0);

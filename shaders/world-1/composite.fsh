@@ -304,6 +304,7 @@ alpha = mix(alpha, 0.35, rainStrength);
 albedo = mix(albedo, 0.97, rainStrength);
 return vec3(max(v, 1.5), alpha, albedo);
 }
+float moonlitNight() { return (1.0 - smoothstep(-0.30, -0.14, gSunDir.y)) * (1.0 - rainStrength) * smoothstep(0.12, 0.65, gMoonPhaseLit); }
 void initGlobals() {
 gSunDir = normalize(mat3(gbufferModelViewInverse) * sunPosition);
 gMoonDir = normalize(mat3(gbufferModelViewInverse) * moonPosition);
@@ -1337,7 +1338,11 @@ if (shadow.waterDepth <= 0.0) vis *= smoothstep(0.0, 0.10, s.skyLight);
 #endif
 float beam = cloudBeam(cloudSh);
 float cloudGlow = max(cloudSh - beam, 0.0);
+#ifdef NO_SKY_WORLD
 vec3 lc = env.lightColor * SUN_STRENGTH * mix(1.9, 1.0, gDayFactor);
+#else
+vec3 lc = env.lightColor * SUN_STRENGTH * mix(mix(1.9, 1.0, moonlitNight()), 1.0, gDayFactor);
+#endif
 vec3 waterT = vec3(1.0);
 float underwater = 0.0;
 if (shadow.waterDepth > 0.0) {

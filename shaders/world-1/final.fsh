@@ -792,7 +792,7 @@ uniform sampler2D depthtex0;
 #if defined LOADING_ON && defined RELIEF
 #define LOAD_BLOCKS
 #endif
-#define ALV_VERSION ivec3(1, 2, 5)
+#define ALV_VERSION ivec3(1, 2, 6)
 #ifdef LOADING_ON
 layout(std430, binding = 1) buffer LoadState {
 float loadTime;

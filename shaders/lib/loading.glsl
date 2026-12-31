@@ -18,7 +18,7 @@
     #define LOAD_BLOCKS
 #endif
 
-#define ALV_VERSION ivec3(1, 2, 5)      // (as at the top of CHANGELOG.md)
+#define ALV_VERSION ivec3(1, 2, 6)      // (as at the top of CHANGELOG.md)
 
 #ifdef LOADING_ON
 layout(std430, binding = 1) buffer LoadState {
