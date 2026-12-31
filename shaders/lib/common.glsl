@@ -387,13 +387,13 @@ void initStrike() {
             gStrikeSeed = vec2(fract(r * 37.0), step(0.45, hash11(k * 8.93 + 4.0)));
         }
     }
-#endif
     if (lightningBoltPosition.w > 0.5) {
-        // a real one (the game draws the bolt itself)
+        // a real one (the game draws the bolt itself; with the flashes off, only the bolt is seen)
         gStrike = max(gStrike, 0.75 + 0.45 * hash11(floor(gTime * 24.0)));
         gStrikePos = vec3(lightningBoltPosition.x, CLOUD_ALTITUDE + 25.0 - cameraPosition.y, lightningBoltPosition.z);
         gStrikeSeed = vec2(0.0);
     }
+#endif
     // (by night the eye is wide open: the same flash would burn everything white)
     gStrike *= LIGHTNING_BRIGHTNESS * mix(0.085, 1.0, gDayFactor);
     // A flash inside the cloud lights the cloud. What the deck lets down of it is lost in a grey day; by night it is all

@@ -113,7 +113,8 @@ vec3 loadingScreen(vec3 color) {
     vec2 o = floor(vec2((view.x - wide) * 0.5, (view.y - high) * 0.5));
     // the world behind sinks into a night with the first light of dawn low in it
     vec2 m = (p - view * 0.5) / view.y;
-    float glow = exp(-pow((m.y - 0.16) * 4.5, 2.0)) * exp(-m.x * m.x * 2.2);
+    float low = (m.y - 0.16) * 4.5;                                      // (pow() of a negative number is undefined)
+    float glow = exp(-low * low) * exp(-m.x * m.x * 2.2);
     vec3 back = mix(vec3(0.020, 0.018, 0.042), vec3(0.17, 0.075, 0.072), glow);
     color = mix(color, back + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, 0.86 * a);
 

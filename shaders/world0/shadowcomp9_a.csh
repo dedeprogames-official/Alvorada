@@ -58,7 +58,7 @@ layout(r32ui) uniform readonly uimage2D carveDirImg;
 layout(rgba32ui) uniform readonly uimage2D carveSlotImg;
 layout(std430, binding = 0) buffer DepActs { uvec4 depHead[DEP_HEAD]; vec4 depA[]; };
 vec3 at64(ivec2 corner, int n, ivec2 p) {
-if (n < 64) return texelFetch(blockAtlas, corner + p * n / 64, 0).rgb;
+if (n < 64 || (n & (n - 1)) != 0) return texelFetch(blockAtlas, corner + p * n / 64, 0).rgb;
 int need = findMSB(n) - 6, lod = min(need, textureQueryLevels(blockAtlas) - 1), many = 1 << (need - lod);
 vec3 sum = vec3(0.0);
 for (int k = 0; k < many * many; k++) sum += texelFetch(blockAtlas, (corner >> lod) + p * many + ivec2(k % many, k / many), lod).rgb;

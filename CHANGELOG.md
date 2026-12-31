@@ -1,8 +1,30 @@
+# Alvorada 1.2.5
+
+## English
+
+**Fixed: with the AI on, the game could freeze and the NVIDIA driver crash.** Iris does not empty the shader's buffers when it makes them (on our card they came full of the value 1), so on the first frame after loading, or after a reload, the network was sent to the card with millions of groups to compute. The pack now gives the buffers their first content.
+
+**Fixed: the opening screen never showed in the game.** The same cause: its counter started past the limit, so it hid itself in the first frame.
+
+- With *Lightning* off, a real strike no longer flashes the land either (the bolt itself is still drawn).
+- The AI reads the whole of 96-pixel textures, and of other sizes that are not a power of two, not only one corner.
+- The menu now says the AI needs *Deep Textures* (the *Fast* profile turns them off) and that the block outline option works only with the AI on.
+
+## Português
+
+**Corrigido: com a IA ligada, o jogo podia travar e o driver da NVIDIA cair.** O Iris não esvazia os buffers da shader quando os cria (na nossa placa vieram cheios do valor 1), então no primeiro quadro depois de carregar, ou de recarregar, a rede era mandada para a placa com milhões de grupos para calcular. Agora o pacote dá o conteúdo inicial dos buffers.
+
+**Corrigido: a tela de abertura nunca aparecia no jogo.** A mesma causa: o contador dela começava acima do limite, e ela se escondia no primeiro quadro.
+
+- Com *Relâmpagos* desligado, um raio de verdade também não clareia mais a paisagem (o raio em si continua aparecendo).
+- A IA lê a textura inteira de 96 pixels, e de outros tamanhos que não são potência de dois, e não só um canto.
+- O menu agora avisa que a IA precisa das *Texturas com relevo* (o perfil *Rápido* desliga) e que a opção de contorno do bloco só funciona com a IA ligada.
+
 # Alvorada 1.2.4
 
 ## English
 
-**New: AI relief (Depther), experimental and off by default.** Our own neural network, worked out by the shader itself on the graphics card, makes the relief of every block texture from its colour alone, with any resource pack or the game's own textures. With it off, the picture is the same as in 1.2.3.
+**New: AI relief (Depther), experimental and off by default.** Our own neural network, worked out by the shader itself on the graphics card, makes the relief of every block texture from its colour alone, with any resource pack or the game's own textures. With it off, the picture is the same as in 1.2.3, except for small dark teeth at the top corners of the relief of resource packs with their own height maps, which are gone.
 
 - Turn it on in *AI (Depther)*. One button chooses the version and the model: 1.3 (the default), 1.2 or 1.1, each with model A (the full network) or model B (small and light, for weaker cards), and 1.0 Preview.
 - It makes the joints of bricks, planks and stone deep and keeps smooth things smooth; on 16-pixel textures the shader keeps Alvorada's own relief.
@@ -10,11 +32,11 @@
 - It costs a little speed, mostly while a new place is being worked out. It needs Iris. Tested on an NVIDIA card only.
 - The models are public at huggingface.co/DedeProGames/Depther.
 
-**New: opening screen.** After the pack loads, and when you change worlds, ALVORADA and a loading bar show what is still being made ready: the sky, the lights and the blocks (with the AI on, the neural network, block by block). While the card is still compiling nothing can be shown, so it comes with the first picture. In English or Portuguese; *Camera > Opening screen* turns it off.
+**New: opening screen.** After the pack loads, and when you change worlds, ALVORADA and a loading bar show what is still being made ready: the sky, the lights and the blocks (with the AI on, the neural network, block by block). While the card is still compiling nothing can be shown, so it comes with the first picture. In English or Portuguese; *Camera & Colors > Opening screen* turns it off.
 
 ## Português
 
-**Novo: relevo por IA (Depther), experimental e desligado por padrão.** A nossa rede neural, calculada pela própria shader na placa de vídeo, cria o relevo de cada textura de bloco só a partir da cor, com qualquer pacote ou com as texturas do jogo. Com ela desligada, a imagem é a mesma da 1.2.3.
+**Novo: relevo por IA (Depther), experimental e desligado por padrão.** A nossa rede neural, calculada pela própria shader na placa de vídeo, cria o relevo de cada textura de bloco só a partir da cor, com qualquer pacote ou com as texturas do jogo. Com ela desligada, a imagem é a mesma da 1.2.3, menos uns dentinhos escuros que saíram dos cantos de cima do relevo nos pacotes que trazem os próprios mapas de altura.
 
 - Ligue em *IA (Depther)*. Um botão escolhe a versão e o modelo: 1.3 (o padrão), 1.2 ou 1.1, cada uma com o modelo A (completo) ou o B (pequeno e leve, para placas mais fracas), e a 1.0 Preview.
 - Afunda os rejuntes de tijolos, tábuas e pedras e deixa liso o que é liso; nas texturas de 16 pixels a shader mantém o relevo próprio da Alvorada.
@@ -22,7 +44,7 @@
 - Pesa um pouco, mais enquanto um lugar novo é calculado. Precisa do Iris. Testada só em placa NVIDIA.
 - Os modelos são públicos em huggingface.co/DedeProGames/Depther.
 
-**Novo: tela de abertura.** Depois que a shader carrega, e ao mudar de mundo, ALVORADA e uma barra de carregamento mostram o que ainda está sendo preparado: o céu, as luzes e os blocos (com a IA ligada, a rede neural, bloco a bloco). Enquanto a placa compila não dá para mostrar nada, então ela aparece junto com a primeira imagem. Em inglês ou português; *Câmera > Tela de abertura* desliga.
+**Novo: tela de abertura.** Depois que a shader carrega, e ao mudar de mundo, ALVORADA e uma barra de carregamento mostram o que ainda está sendo preparado: o céu, as luzes e os blocos (com a IA ligada, a rede neural, bloco a bloco). Enquanto a placa compila não dá para mostrar nada, então ela aparece junto com a primeira imagem. Em inglês ou português; *Câmera e cores > Tela de abertura* desliga.
 
 # Alvorada 1.2.3
 

@@ -73,7 +73,7 @@ Frames per second of version 1.2 on an RTX 3090 at 1600x900, render distance 16,
 | Beautiful (default) | 45 | 45 | 42 |
 | Ultra | 38 | 40 | 37 |
 
-On a slower card, start with Fast. Cinema is for screenshots and video.
+On a slower card, start with Fast (it turns off the deep textures, so the AI relief does not run there). Cinema is for screenshots and video.
 
 ## Credits
 
@@ -123,4 +123,4 @@ Quase tudo pode ser desligado ou aumentado nos menus, que falam 59 línguas.
 
 ### Perfis
 
-Os quadros por segundo de cada perfil estão na [tabela acima](#profiles). Em placa mais fraca, comece pelo Rápido. O Cinema é para fotos e vídeo.
+Os quadros por segundo de cada perfil estão na [tabela acima](#profiles). Em placa mais fraca, comece pelo Rápido (ele desliga as texturas com relevo, então a IA não roda nele). O Cinema é para fotos e vídeo.

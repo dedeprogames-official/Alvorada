@@ -107,12 +107,12 @@ gStrikePos = vec3(cos(az) * dist, CLOUD_ALTITUDE + 45.0 + 70.0 * hash11(k * 6.13
 gStrikeSeed = vec2(fract(r * 37.0), step(0.45, hash11(k * 8.93 + 4.0)));
 }
 }
-#endif
 if (lightningBoltPosition.w > 0.5) {
 gStrike = max(gStrike, 0.75 + 0.45 * hash11(floor(gTime * 24.0)));
 gStrikePos = vec3(lightningBoltPosition.x, CLOUD_ALTITUDE + 25.0 - cameraPosition.y, lightningBoltPosition.z);
 gStrikeSeed = vec2(0.0);
 }
+#endif
 gStrike *= LIGHTNING_BRIGHTNESS * mix(0.085, 1.0, gDayFactor);
 gStrikeLand = gStrike * (lightningBoltPosition.w > 0.5 ? 1.0 : mix(1.0, 0.30, gDayFactor));
 }

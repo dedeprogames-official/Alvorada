@@ -213,12 +213,12 @@ gStrikePos = vec3(cos(az) * dist, CLOUD_ALTITUDE + 45.0 + 70.0 * hash11(k * 6.13
 gStrikeSeed = vec2(fract(r * 37.0), step(0.45, hash11(k * 8.93 + 4.0)));
 }
 }
-#endif
 if (lightningBoltPosition.w > 0.5) {
 gStrike = max(gStrike, 0.75 + 0.45 * hash11(floor(gTime * 24.0)));
 gStrikePos = vec3(lightningBoltPosition.x, CLOUD_ALTITUDE + 25.0 - cameraPosition.y, lightningBoltPosition.z);
 gStrikeSeed = vec2(0.0);
 }
+#endif
 gStrike *= LIGHTNING_BRIGHTNESS * mix(0.085, 1.0, gDayFactor);
 gStrikeLand = gStrike * (lightningBoltPosition.w > 0.5 ? 1.0 : mix(1.0, 0.30, gDayFactor));
 }
@@ -765,7 +765,7 @@ uniform sampler2D depthtex0;
 #if defined LOADING_ON && defined RELIEF
 #define LOAD_BLOCKS
 #endif
-#define ALV_VERSION ivec3(1, 2, 4)
+#define ALV_VERSION ivec3(1, 2, 5)
 #ifdef LOADING_ON
 layout(std430, binding = 1) buffer LoadState {
 float loadTime;
@@ -921,7 +921,8 @@ float s = max(1.0, floor(min(viewHeight / 270.0, viewWidth / 420.0)));
 float wide = 200.0 * s, high = 98.0 * s;
 vec2 o = floor(vec2((view.x - wide) * 0.5, (view.y - high) * 0.5));
 vec2 m = (p - view * 0.5) / view.y;
-float glow = exp(-pow((m.y - 0.16) * 4.5, 2.0)) * exp(-m.x * m.x * 2.2);
+float low = (m.y - 0.16) * 4.5;
+float glow = exp(-low * low) * exp(-m.x * m.x * 2.2);
 vec3 back = mix(vec3(0.020, 0.018, 0.042), vec3(0.17, 0.075, 0.072), glow);
 color = mix(color, back + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, 0.86 * a);
 float big = 3.0 * s;
